@@ -153,7 +153,7 @@ def stop_server(ipcluster: str = 'ipcluster', pdir: str = None, profile: str = N
                                     close_fds=(os.name != 'nt'))
         else:
             proc = subprocess.Popen(shlex.split(ipcluster + " stop"),
-                                    shell=True,
+                                    shell=False,
                                     stderr=subprocess.PIPE,
                                     close_fds=(os.name != 'nt'))
 
