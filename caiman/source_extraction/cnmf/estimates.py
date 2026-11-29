@@ -1604,7 +1604,7 @@ class Estimates(object):
 
             # Create the module as 'ophys' unless it is taken and append 'ophysX' instead
             ophysmodules = [s[5:] for s in nwbfile.processing if s.startswith('ophys')]
-            if any('' in s for s in ophysmodules):
+            if '' in ophysmodules:
                 if any([s for s in ophysmodules if s.isdigit()]):
                     nummodules = max([int(s) for s in ophysmodules if s.isdigit()])+1
                     print('ophys module previously created, writing to ophys'+str(nummodules)+' instead')
