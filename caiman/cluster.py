@@ -113,7 +113,7 @@ def start_server(ipcluster: str = "ipcluster", ncpus: int = None) -> None:
         subprocess.Popen(f"ipcluster start -n {ncpus}", shell=True, close_fds=(os.name != 'nt'))
     else:
         subprocess.Popen(shlex.split(f"{ipcluster} start -n {ncpus}"),
-                         shell=True,
+                         shell=False,
                          close_fds=(os.name != 'nt'))
     time.sleep(1.5)
     # Check that all processes have started
