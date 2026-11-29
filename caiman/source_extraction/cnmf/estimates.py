@@ -1595,6 +1595,7 @@ class Estimates(object):
                 io.write(nwbfile)
 
         time.sleep(4)  # ensure the file is fully closed before opening again in append mode
+                       # FIXME this is either unnecessary or can be done in a more performant way
         logger.info('Saving the results in the NWB file...')
 
         with NWBHDF5IO(filename, 'r+') as io:
