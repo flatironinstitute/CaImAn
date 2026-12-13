@@ -171,7 +171,7 @@ def show_neuron():
 def load():
     global summary_images, dims, cur_img, p1
     fpath = F.getOpenFileName(caption='Load Summary Images',
-                          filter='TIFF (*.tif);;HDF5 (*.h5 *.hdf5)')[0]
+                          filter='TIFF (*.tif *.tiff);;HDF5 (*.h5 *.hdf5)')[0]
     summary_images = cm.load(fpath)
     summary_images = summary_images.transpose([0, 2, 1])
     summary_images = np.flip(summary_images, axis=2)
@@ -184,7 +184,7 @@ def load():
 def load_rois():
     global summary_images, neuron_list, all_pts, all_centers, all_ROIs, dims
     fpath = F.getOpenFileName(caption='Load ROIS',
-                          filter='HDF5 (*.h5 *.hdf5);;TIFF (*.tif)')[0]
+                          filter='HDF5 (*.h5 *.hdf5);;TIFF (*.tif *.tiff)')[0]
     with h5py.File(fpath, "r") as f:
         l_ROIs = np.array(list(f[list(f.keys())[0]]))
     l_ROIs = np.flip(l_ROIs, axis=1)
@@ -345,7 +345,7 @@ if __name__ == "__main__":
     pars_action = Parameter.create(name='params_action', type='group', children=params_action) 
     neuron_action.setParameters(pars_action, showTop=False)
     neuron_action.setWindowTitle('Parameter Action')
-    mode = pars_action.getValues()['MODE'][0]
+    mode = pars_action['MODE']
 
     # Add event
     p1.mousePressEvent = mouseClickEvent
