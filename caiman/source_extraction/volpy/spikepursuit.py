@@ -608,6 +608,13 @@ def adaptive_thresh(pks, clip, pnorm=0.5, min_spikes=10):
         logging.warning(f'Selecting top {clip} spikes for template')
         thresh = np.percentile(pks, 100 * (1 - clip / len(pks)))
 
+    # With spikes far above the noise, the noise model can come out identical to the estimated density. The objective
+    # is then zero everywhere and argmax picks the first grid point, which lies below the smallest peak (issue #1595).
+    if thresh < pks.min():
+        logging.warning('Adaptive threshold is below every peak, so all peaks will count as spikes. '
+                        'This can happen when spikes are far above the noise; check the result or try '
+                        'threshold_method="simple"')
+
     ix = np.argmin(np.abs(xi - thresh))
     falsePosRate = csmodel2[ix] / csf2[ix]
     detectionRate = (csf2[ix] - csmodel2[ix]) / np.max(csf2 - csmodel2)

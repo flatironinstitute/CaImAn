@@ -295,6 +295,36 @@ def test_adaptive_thresh():
     assert low_spikes
 
 
+def test_adaptive_thresh_warns_when_threshold_is_below_every_peak(caplog):
+    """With spikes far above the noise, the threshold can land below every peak, so that every
+    peak counts as a spike (issue #1595). The returned values are unchanged; a warning says so."""
+    rng = np.random.default_rng(1)
+    noise_peaks = rng.normal(1.0, 0.3, 3000)
+    message = 'Adaptive threshold is below every peak'
+
+    pks = np.concatenate([noise_peaks, rng.normal(80.0, 0.5, 60)])
+    with caplog.at_level(logging.WARNING):
+        thresh, _, _, low_spikes = spikepursuit.adaptive_thresh(pks, clip=0, pnorm=0.5, min_spikes=10)
+    assert thresh < pks.min()
+    assert not low_spikes
+    assert message in caplog.text
+
+    # clipping moves the threshold back among the peaks, so there is nothing to warn about
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        thresh, _, _, _ = spikepursuit.adaptive_thresh(pks, clip=30, pnorm=0.5, min_spikes=10)
+    assert np.sum(pks > thresh) == 30
+    assert message not in caplog.text
+
+    # nor when the threshold separates the two populations
+    caplog.clear()
+    pks = np.concatenate([noise_peaks, rng.normal(8.0, 0.5, 60)])
+    with caplog.at_level(logging.WARNING):
+        thresh, _, _, _ = spikepursuit.adaptive_thresh(pks, clip=0, pnorm=0.5, min_spikes=10)
+    assert thresh > noise_peaks.max()
+    assert message not in caplog.text
+
+
 @pytest.mark.parametrize('threshold_method', ['adaptive_threshold', 'simple'])
 def test_denoise_spikes(noisy_trace, threshold_method):
     data, spike_frames = noisy_trace
