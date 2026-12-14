@@ -385,7 +385,9 @@ def start_gui(fpath:str|None = None, rpath:str|None = None):
 
 class _isValidPathAction(Action):
     def __call__(self, parser, namespace, values, option_string=None):
-        if not (pth:=Path(values)).is_file(): raise ArgumentTypeError(f"{values!r} is not a valid file.")
+        if not (pth:=Path(values)).is_file(): raise ArgumentTypeError(f"{values!r} is not a file.")
+        if not (ext:=pth.suffix) in (valid:=(".tif", ".tiff", ".h5", ".hdf5")):
+            raise ArgumentTypeError(f"File format {ext!r} is not handled ({values!r}). Format must be in {valid!r}")
         setattr(namespace, self.dest, pth)
 
 def _getParser() -> Namespace:
