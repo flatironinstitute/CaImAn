@@ -8,6 +8,7 @@ and spike extraction step of VolPy.
 """
 
 # These imports apparently must come before importing pyqtgraph on some platforms
+from typing import Literal
 import PySide6
 from PySide6 import QtWidgets
 from PySide6.QtWidgets import QApplication
@@ -25,6 +26,7 @@ from pyqtgraph.parametertree import Parameter, ParameterTree
 import random
 from skimage.draw import polygon
 import sys
+from argparse import ArgumentParser, Namespace, ArgumentTypeError, Action
 
 import caiman as cm
 from caiman.external.cell_magic_wand import cell_magic_wand_single_point
@@ -168,9 +170,9 @@ def show_neuron():
     else:
         p1.plot(x=np.array(pp)[:,0], y=np.array(pp)[:,1], pen=pen)
 
-def load():
+def load(fpath:str|None = None):
     global summary_images, dims, cur_img, p1
-    fpath = F.getOpenFileName(caption='Load Summary Images',
+    fpath = fpath if fpath else F.getOpenFileName(caption='Load Summary Images',
                           filter='TIFF (*.tif *.tiff);;HDF5 (*.h5 *.hdf5)')[0]
     summary_images = cm.load(fpath)
     summary_images = summary_images.transpose([0, 2, 1])
@@ -181,9 +183,9 @@ def load():
     img.setImage(cur_img)
     p1.setAspectLocked()   
 
-def load_rois():
+def load_rois(rpath:str|None = None):
     global summary_images, neuron_list, all_pts, all_centers, all_ROIs, dims
-    fpath = F.getOpenFileName(caption='Load ROIS',
+    fpath = rpath if rpath else F.getOpenFileName(caption='Load ROIS',
                           filter='HDF5 (*.h5 *.hdf5);;TIFF (*.tif *.tiff)')[0]
     with h5py.File(fpath, "r") as f:
         l_ROIs = np.array(list(f[list(f.keys())[0]]))
@@ -295,10 +297,10 @@ def overlay(all_ROIs):
         img_overlay.setZValue(10) # make sure this image is on top
         img_overlay.setOpacity(0.2)   
 
-if __name__ == "__main__":    
+def start_gui(fpath:str|None = None, rpath:str|None = None):
     ## Always start by initializing Qt (only once per application)
-    if sys.platform == 'darwin':
-        PySide6.QtWidgets.QApplication.setStyle("fusion")
+    global F, img, all_pts, all_centers, all_ROIs, pts, p1, neuron_list, pars_action
+    if sys.platform == "darwin": PySide6.QtWidgets.QApplication.setStyle("fusion")
     app = QApplication(sys.argv)
 
     ## Define a top-level widget to hold everything
@@ -355,8 +357,8 @@ if __name__ == "__main__":
     pars_action.param('REMOVE').sigActivated.connect(remove)
     pars_action.param('SHOW ALL').sigActivated.connect(show_all)
     pars_action.param('CLEAR').sigActivated.connect(clear)
-    pars_action.param('LOAD DATA').sigActivated.connect(load)
-    pars_action.param('LOAD ROIS').sigActivated.connect(load_rois)
+    pars_action.param('LOAD DATA').sigActivated.connect(lambda *_: load())
+    pars_action.param('LOAD ROIS').sigActivated.connect(lambda *_: load_rois())
     pars_action.param('SAVE').sigActivated.connect(save)
     pars_action.sigTreeStateChanged.connect(change)    
     shortcut_down = QShortcut(QtGui.QKeySequence("down"), w)
@@ -372,9 +374,30 @@ if __name__ == "__main__":
     all_ROIs = {}
     pts = []
     pen = pg.mkPen(color=(255, 255, 0), width=4)#, style=Qt.DashDotLine)
+    if fpath: load(fpath)
+    if rpath: load(rpath)
 
     ## Display the widget as a new window
     w.show()
 
     ## Start the Qt event loop
     app.exec()
+
+class _isValidPathAction(Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        if not (pth:=Path(values)).is_file(): raise ArgumentTypeError(f"{values!r} is not a valid file.")
+        setattr(namespace, self.dest, pth)
+
+def _getParser() -> Namespace:
+    parser = ArgumentParser(prog="VolPy GUI",
+    description = "VolPy GUI interface is used to correct outputs of Mask R-CNN or annotate new datasets.\
+    VolPy GUI uses summary images and ROIs as the input. It outputs binary masks for the trace denoising\
+    and spike extraction step of VolPy." )
+    parser.add_argument("--fpath", "-f", default=None, type=str, nargs='?', action=_isValidPathAction, help="relative path to a valid summary TIFF or HDF5 file")
+    parser.add_argument("--rpath", "-r", default=None, type=str, nargs='?', action=_isValidPathAction, help="relative path to a valid ROI TIFF or HDF5 file")
+    namespace = parser.parse_args()
+    return namespace
+
+if __name__ == "__main__":    
+    args = _getParser()
+    start_gui(fpath=args.fpath, rpath=args.rpath)
