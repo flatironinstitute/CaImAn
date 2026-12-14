@@ -217,7 +217,11 @@ def reconstructed_movie(estimates, fnames, idx, scope, flip_signal):
     C = estimates['t_rec'][idx,scope[0]:scope[1]]
     mv_rec = np.dot(A, C).reshape((dims[0],dims[1],scope[1]-scope[0])).transpose((2,0,1))    
     mv_rec = cm.movie(mv_rec,fr=400)
-    mv_rec = (mv_rec - mv_rec.min())/(mv_rec.max()-mv_rec.min())
+    mv_rec = mv_rec - mv_rec.min()
+    # A window without spikes has no intensity range to normalize.
+    peak = mv_rec.max()
+    if peak > 0:
+        mv_rec = mv_rec / peak
     mv_all = cm.concatenate((mv,mv_bl,mv_rec),axis=2)    
     return mv_all
 
