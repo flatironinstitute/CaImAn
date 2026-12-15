@@ -383,20 +383,19 @@ def start_gui(fpath:str|None = None, rpath:str|None = None):
     ## Start the Qt event loop
     app.exec()
 
-class _isValidPathAction(Action):
-    def __call__(self, parser, namespace, values, option_string=None):
-        if not (pth:=Path(values)).is_file(): raise ArgumentTypeError(f"{values!r} is not a file.")
-        if not (ext:=pth.suffix) in (valid:=(".tif", ".tiff", ".h5", ".hdf5")):
-            raise ArgumentTypeError(f"File format {ext!r} is not handled ({values!r}). Format must be in {valid!r}")
-        setattr(namespace, self.dest, pth)
+def _isValidPath(s:str)->Path:
+    if not (pth:=Path(s)).is_file(): raise ArgumentTypeError(f"{s!r} is not a file.")
+    if not (ext:=pth.suffix) in (valid:=(".tif", ".tiff", ".h5", ".hdf5")):
+        raise ArgumentTypeError(f"File format {ext!r} is not handled ({s!r}). Format must be in {valid!r}")
+    return pth
 
 def _getParser() -> Namespace:
     parser = ArgumentParser(prog="VolPy GUI",
     description = "VolPy GUI interface is used to correct outputs of Mask R-CNN or annotate new datasets.\
     VolPy GUI uses summary images and ROIs as the input. It outputs binary masks for the trace denoising\
     and spike extraction step of VolPy." )
-    parser.add_argument("--fpath", "-f", default=None, type=str, nargs='?', action=_isValidPathAction, help="relative path to a valid summary TIFF or HDF5 file")
-    parser.add_argument("--rpath", "-r", default=None, type=str, nargs='?', action=_isValidPathAction, help="relative path to a valid ROI TIFF or HDF5 file")
+    parser.add_argument("--fpath", "-f", default=None, type=_isValidPath, nargs='?', help="relative path to a valid summary TIFF or HDF5 file")
+    parser.add_argument("--rpath", "-r", default=None, type=_isValidPath, nargs='?', help="relative path to a valid ROI TIFF or HDF5 file")
     namespace = parser.parse_args()
     return namespace
 
