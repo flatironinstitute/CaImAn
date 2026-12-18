@@ -8,12 +8,12 @@ and spike extraction step of VolPy.
 """
 
 # These imports apparently must come before importing pyqtgraph on some platforms
-from typing import Literal
 import PySide6
 from PySide6 import QtWidgets
 from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QShortcut
 
+from argparse import ArgumentParser, Namespace, ArgumentTypeError, Action
 import cv2
 import h5py
 import numpy as np
@@ -26,7 +26,6 @@ from pyqtgraph.parametertree import Parameter, ParameterTree
 import random
 from skimage.draw import polygon
 import sys
-from argparse import ArgumentParser, Namespace, ArgumentTypeError, Action
 
 import caiman as cm
 from caiman.external.cell_magic_wand import cell_magic_wand_single_point
@@ -172,7 +171,8 @@ def show_neuron():
 
 def load(fpath:str|None = None):
     global summary_images, dims, cur_img, p1
-    fpath = fpath if fpath else F.getOpenFileName(caption='Load Summary Images',
+    if fpath is None:
+        fpath = F.getOpenFileName(caption='Load Summary Images',
                           filter='TIFF (*.tif *.tiff);;HDF5 (*.h5 *.hdf5)')[0]
     summary_images = cm.load(fpath)
     summary_images = summary_images.transpose([0, 2, 1])
@@ -300,7 +300,8 @@ def overlay(all_ROIs):
 def start_gui(fpath:str|None = None, rpath:str|None = None):
     ## Always start by initializing Qt (only once per application)
     global F, img, all_pts, all_centers, all_ROIs, pts, p1, neuron_list, pars_action
-    if sys.platform == "darwin": PySide6.QtWidgets.QApplication.setStyle("fusion")
+    if sys.platform == "darwin":
+        PySide6.QtWidgets.QApplication.setStyle("fusion")
     app = QApplication(sys.argv)
 
     ## Define a top-level widget to hold everything
@@ -374,8 +375,10 @@ def start_gui(fpath:str|None = None, rpath:str|None = None):
     all_ROIs = {}
     pts = []
     pen = pg.mkPen(color=(255, 255, 0), width=4)#, style=Qt.DashDotLine)
-    if fpath: load(fpath)
-    if rpath: load(rpath)
+    if fpath:
+        load(fpath)
+    if rpath:
+        load(rpath)
 
     ## Display the widget as a new window
     w.show()
@@ -383,7 +386,7 @@ def start_gui(fpath:str|None = None, rpath:str|None = None):
     ## Start the Qt event loop
     app.exec()
 
-def _isValidPath(s:str)->Path:
+def _ensureIsPath(s:str)->Path:
     if not (pth:=Path(s)).is_file(): raise ArgumentTypeError(f"{s!r} is not a file.")
     if not (ext:=pth.suffix) in (valid:=(".tif", ".tiff", ".h5", ".hdf5")):
         raise ArgumentTypeError(f"File format {ext!r} is not handled ({s!r}). Format must be in {valid!r}")
@@ -394,8 +397,8 @@ def _getParser() -> Namespace:
     description = "VolPy GUI interface is used to correct outputs of Mask R-CNN or annotate new datasets.\
     VolPy GUI uses summary images and ROIs as the input. It outputs binary masks for the trace denoising\
     and spike extraction step of VolPy." )
-    parser.add_argument("--fpath", "-f", default=None, type=_isValidPath, nargs='?', help="relative path to a valid summary TIFF or HDF5 file")
-    parser.add_argument("--rpath", "-r", default=None, type=_isValidPath, nargs='?', help="relative path to a valid ROI TIFF or HDF5 file")
+    parser.add_argument("--fpath", "-f", default=None, type=_ensureIsPath, nargs='?', help="relative path to a valid summary TIFF or HDF5 file")
+    parser.add_argument("--rpath", "-r", default=None, type=_ensureIsPath, nargs='?', help="relative path to a valid ROI TIFF or HDF5 file")
     namespace = parser.parse_args()
     return namespace
 
