@@ -1451,9 +1451,42 @@ def register_translation_3d(src_image, target_image, upsample_factor = 1,
 
     return shifts, src_freq, _compute_phasediff(CCmax)
 
+def _dft2(image) -> np.ndarray:
+    """2D DFT (scaled by 1/size) of a real image, as a complex128 array"""
+    freq = cv2.dft(image, flags=cv2.DFT_COMPLEX_OUTPUT + cv2.DFT_SCALE)
+    # cv2 returns (real, imag) as two channels; reinterpret the pairs as complex numbers without copying
+    return np.ascontiguousarray(freq, dtype=np.float64).view(np.complex128)[:, :, 0]
+
+def compute_template_freqs(template, strides, overlaps, add_to_movie=0, max_deviation_rigid=2) -> tuple[np.ndarray, Optional[list[np.ndarray]]]:
+    """
+    Precompute the DFTs of a template that tile_and_correct needs
+
+    tile_and_correct registers a frame to the whole template and then each patch of the frame
+    to the matching patch of the template. The template is the same for every frame of a chunk,
+    so its DFTs can be computed once and passed to tile_and_correct as ``template_freqs``.
+
+    Args:
+        template: ndarray
+            the reference image, as passed to tile_and_correct
+
+        strides, overlaps, add_to_movie, max_deviation_rigid:
+            the same values that will be passed to tile_and_correct
+
+    Returns:
+        (template_freq, patch_freqs)
+            template_freq: DFT of the whole template
+            patch_freqs: list with the DFT of each patch, or None for rigid correction
+    """
+    template = template.astype(np.float64) + add_to_movie
+    template_freq = _dft2(template)
+    if max_deviation_rigid == 0:
+        return template_freq, None
+    patch_freqs = [_dft2(patch) for (_, _, _, _, patch) in sliding_window(template, overlaps=overlaps, strides=strides)]
+    return template_freq, patch_freqs
+
 def register_translation(src_image, target_image, upsample_factor=1,
                          space="real", shifts_lb=None, shifts_ub=None, max_shifts=(10, 10),
-                         use_cuda=False):
+                         use_cuda=False, target_freq=None):
     """
 
     adapted from SIMA (https://github.com/losonczylab) and the
@@ -1520,6 +1553,10 @@ def register_translation(src_image, target_image, upsample_factor=1,
         use_cuda : bool (DEPRECATED)
             cuda is no longer supported for motion correction; this kwarg will be removed in a future version of Caiman
 
+        target_freq : ndarray, optional
+            DFT of ``target_image`` (see compute_template_freqs). Only used when ``space`` is "real".
+            Passing it avoids recomputing the DFT of a template that is reused for many frames.
+
     Returns:
         shifts : ndarray
             Shift vector (in pixels) required to register ``target_image`` with
@@ -1562,23 +1599,19 @@ def register_translation(src_image, target_image, upsample_factor=1,
         target_freq = target_image
     # real data needs to be fft'd.
     elif space.lower() == 'real':
-        src_freq_1 = cv2.dft(
-            src_image, flags=cv2.DFT_COMPLEX_OUTPUT + cv2.DFT_SCALE)
-        src_freq = src_freq_1[:, :, 0] + 1j * src_freq_1[:, :, 1]
-        src_freq = np.asarray(src_freq, dtype=np.complex128)
-        target_freq_1 = cv2.dft(
-            target_image, flags=cv2.DFT_COMPLEX_OUTPUT + cv2.DFT_SCALE)
-        target_freq = target_freq_1[:, :, 0] + 1j * target_freq_1[:, :, 1]
-        target_freq = np.asarray(target_freq, dtype=np.complex128)
+        src_freq = _dft2(src_image)
+        if target_freq is None:
+            target_freq = _dft2(target_image)
     else:
         raise ValueError('Error: register_translation only knows the "real" and "fourier" values for the ``space`` argument.')
 
     # Whole-pixel shift - Compute cross-correlation by an IFFT
     shape = src_freq.shape
     image_product = src_freq * target_freq.conj()
-    image_product_cv = np.dstack([np.real(image_product), np.imag(image_product)])
+    # view the complex array as (real, imag) channels for cv2, and the result back as complex, without copying
+    image_product_cv = np.ascontiguousarray(image_product, dtype=np.complex128).view(np.float64).reshape(shape + (2,))
     cross_correlation = cv2.dft(image_product_cv, flags=cv2.DFT_INVERSE + cv2.DFT_SCALE)
-    cross_correlation = cross_correlation[:, :, 0] + 1j * cross_correlation[:, :, 1]
+    cross_correlation = cross_correlation.view(np.complex128)[:, :, 0]
 
     # Locate maximum
     new_cross_corr = np.abs(cross_correlation)
@@ -1608,8 +1641,6 @@ def register_translation(src_image, target_image, upsample_factor=1,
     shifts[shifts > midpoints] -= np.array(shape)[shifts > midpoints]
 
     if upsample_factor == 1:
-        src_amp = np.sum(np.abs(src_freq) ** 2) / src_freq.size
-        target_amp = np.sum(np.abs(target_freq) ** 2) / target_freq.size
         CCmax = cross_correlation.max()
     # If upsampling > 1, then refine estimate with matrix multiply DFT
     else:
@@ -1636,12 +1667,6 @@ def register_translation(src_image, target_image, upsample_factor=1,
         maxima -= dftshift
         shifts = shifts + (maxima / upsample_factor)
         CCmax = cross_correlation.max()
-        src_amp = _upsampled_dft(src_freq * src_freq.conj(),
-                                 1, upsample_factor)[0, 0]
-        src_amp /= normalization
-        target_amp = _upsampled_dft(target_freq * target_freq.conj(),
-                                    1, upsample_factor)[0, 0]
-        target_amp /= normalization
 
     # If its only one row or column the shift along that dimension has no
     # effect. We set to zero.
@@ -2012,7 +2037,7 @@ def high_pass_filter_space(img_orig, gSig_filt=None, freq=None, order=None):
 
 def tile_and_correct(img, template, strides, overlaps, max_shifts, newoverlaps=None, newstrides=None, upsample_factor_grid=4,
                      upsample_factor_fft=10, show_movie=False, max_deviation_rigid=2, add_to_movie=0, shifts_opencv=False, gSig_filt=None,
-                     use_cuda=False, border_nan=True, shifts_interpolate=False):
+                     use_cuda=False, border_nan=True, shifts_interpolate=False, template_freqs=None):
     """ perform piecewise rigid motion correction iteration, by
         1) dividing the FOV in patches
         2) motion correcting each patch separately
@@ -2071,6 +2096,10 @@ def tile_and_correct(img, template, strides, overlaps, max_shifts, newoverlaps=N
         shifts_interpolate: bool
             use patch locations to interpolate shifts rather than just upscaling to size of image. Default: False
 
+        template_freqs: tuple, optional
+            output of compute_template_freqs for this template and these strides, overlaps, add_to_movie and
+            max_deviation_rigid. Avoids recomputing the DFTs of the template for every frame. The result is the same.
+
     Returns:
         (new_img, total_shifts, start_step, xy_grid)
             new_img: ndarray, corrected image
@@ -2090,8 +2119,10 @@ def tile_and_correct(img, template, strides, overlaps, max_shifts, newoverlaps=N
     template = template + add_to_movie
 
     # compute rigid shifts
+    template_freq, patch_freqs = template_freqs if template_freqs is not None else (None, None)
     rigid_shts, sfr_freq, diffphase = register_translation(
-        img, template, upsample_factor=upsample_factor_fft, max_shifts=max_shifts, use_cuda=use_cuda)
+        img, template, upsample_factor=upsample_factor_fft, max_shifts=max_shifts, use_cuda=use_cuda,
+        target_freq=template_freq)
 
     if max_deviation_rigid == 0:
         if shifts_opencv:
@@ -2135,9 +2166,12 @@ def tile_and_correct(img, template, strides, overlaps, max_shifts, newoverlaps=N
 
         # extract shifts for each patch
         logger.debug("Extracting shifts for each patch")
+        if patch_freqs is None:
+            patch_freqs = [None] * num_tiles
         shfts_et_all = [register_translation(
-            a, b, c, shifts_lb=lb_shifts, shifts_ub=ub_shifts, max_shifts=max_shifts, use_cuda=use_cuda) for a, b, c in zip(
-            imgs, templates, [upsample_factor_fft] * num_tiles)]
+            a, b, c, shifts_lb=lb_shifts, shifts_ub=ub_shifts, max_shifts=max_shifts, use_cuda=use_cuda,
+            target_freq=d) for a, b, c, d in zip(
+            imgs, templates, [upsample_factor_fft] * num_tiles, patch_freqs)]
         shfts = [sshh[0] for sshh in shfts_et_all]
         diffs_phase = [sshh[2] for sshh in shfts_et_all]
         # create a vector field
@@ -3101,6 +3135,9 @@ def tile_and_correct_wrapper(params):
     mc = np.zeros(imgs.shape, dtype=np.float32)
     if not imgs[0].shape == template.shape:
         template = template[indices]
+    # the template is the same for every frame of the chunk, so its DFTs are computed once
+    template_freqs = None if is3D else compute_template_freqs(
+        template, strides, overlaps, add_to_movie=add_to_movie, max_deviation_rigid=max_deviation_rigid)
     for count, img in enumerate(imgs):
         if count % 10 == 0:
             logger.debug(count)
@@ -3125,7 +3162,8 @@ def tile_and_correct_wrapper(params):
                                                                        max_deviation_rigid=max_deviation_rigid,
                                                                        shifts_opencv=shifts_opencv, gSig_filt=gSig_filt,
                                                                        use_cuda=use_cuda, border_nan=border_nan,
-                                                                       shifts_interpolate=shifts_interpolate)
+                                                                       shifts_interpolate=shifts_interpolate,
+                                                                       template_freqs=template_freqs)
             shift_info.append([total_shift, start_step, xy_grid])
 
     if out_fname is not None:
