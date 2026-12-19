@@ -754,40 +754,35 @@ def distance_masks(M_s:list, cm_s: list[list], max_dist: float, enclosed_thr: Op
         cmtest_comp = np.array(cmtest_comp)
         if enclosed_thr is not None:
             gt_val = gt_comp.T.dot(gt_comp).diagonal()
-        for i in range(nb_gt):
-            # for each components of gt
-            k = gt_comp[:, np.repeat(i, nb_test)] + test_comp
-            # k is correlation matrix of this neuron to every other of the test
-            for j in range(nb_test):   # for each components on the tests
-                dist = np.linalg.norm(cmgt_comp[i] - cmtest_comp[j])
-                                       # we compute the distance of this one to the other ones
-                if dist < max_dist:
-                                       # union matrix of the i-th neuron to the jth one
-                    union = k[:, j].sum()
-                                       # we could have used OR for union and AND for intersection while converting
-                                       # the matrice into real boolean before
 
-                    # product of the two elements' matrices
-                    # we multiply the boolean values from the jth omponent to the ith
-                    intersection = np.array(gt_comp[:, i].T.dot(test_comp[:, j]).todense()).squeeze()
+        # only pairs of components with centroids closer than max_dist can overlap
+        near = [(i, j) for i in range(nb_gt) if nb_test
+                for j in np.flatnonzero(np.linalg.norm(cmtest_comp[:nb_test] - cmgt_comp[i], axis=1) < max_dist)]
+        if near:
+            rows, cols = np.array(near).T
+            gt_csc = gt_comp.tocsc()
+            test_csc = test_comp.tocsc()
+            intersections = gt_csc.T.dot(test_csc).tocsr()
 
-                    # if we don't have even a union this is pointless
-                    if union > 0:
+            # process the pairs in chunks to bound the memory used by the unions
+            for start in range(0, len(rows), 10000):
+                r = rows[start:start + 10000]
+                c = cols[start:start + 10000]
+                union = np.asarray((gt_csc[:, r] + test_csc[:, c]).sum(axis=0)).ravel()
+                intersection = np.asarray(intersections[r, c]).ravel()
 
-                        # intersection is removed from union since union contains twice the overlapping area
-                        # having the values in this format 0-1 is helpful for the hungarian algorithm that follows
-                        D[i, j] = 1 - 1. * intersection / \
-                            (union - intersection)
-                        if enclosed_thr is not None:
-                            if intersection == gt_val[j] or intersection == gt_val[i]:
-                                D[i, j] = min(D[i, j], 0.5)
-                    else:
-                        D[i, j] = 1.
+                # intersection is removed from union since union contains twice the overlapping area
+                # having the values in this format 0-1 is helpful for the hungarian algorithm that follows
+                overlapping = union > 0
+                r, c = r[overlapping], c[overlapping]
+                union, intersection = union[overlapping], intersection[overlapping]
+                D[r, c] = 1 - 1. * intersection / (union - intersection)
+                if enclosed_thr is not None:
+                    enclosed = (intersection == gt_val[c]) | (intersection == gt_val[r])
+                    D[r[enclosed], c[enclosed]] = np.minimum(D[r[enclosed], c[enclosed]], 0.5)
 
-                    if np.isnan(D[i, j]):
-                        raise Exception('Nan value produced. Error in inputs')
-                else:
-                    D[i, j] = 1
+                if np.isnan(D[r, c]).any():
+                    raise Exception('Nan value produced. Error in inputs')
 
         D_s.append(D)
     return D_s
