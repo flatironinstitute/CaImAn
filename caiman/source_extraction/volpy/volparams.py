@@ -14,7 +14,7 @@ class volparams(object):
         """Class for setting parameters for voltage imaging. Including parameters for the data, motion correction and
         spike detection. The preferred way to set parameters is by using the set function, where a subclass is determined
         and a dictionary is passed. The whole dictionary can also be initialized at once by passing a dictionary
-        params_dict when initializing the CNMFParams object.
+        params_dict when initializing the volparams object.
         """
         self.data = {
             'fnames': fnames, # name of the movie, only memory map file for spike detection
@@ -84,7 +84,7 @@ class volparams(object):
         """
 
         if not hasattr(self, group):
-            raise KeyError(f'No group in CNMFParams named {group}')
+            raise KeyError(f'No group in volparams named {group}')
 
         d = getattr(self, group)
         for k, v in val_dict.items():
@@ -92,8 +92,13 @@ class volparams(object):
                 if verbose:
                     logging.warning(f"Not setting value of key {k} in group {group}, because no prior key existed...")
             else:
-                if np.any(d[k] != v):
-                    logging.warning(f"Changing key {k} in group {group} from {d[k]} to {v}")
+                if k in d:  # a key added by set_if_not_exists has no old value to compare with
+                    try:
+                        changed = np.any(d[k] != v)
+                    except ValueError:  # values that cannot be compared, e.g. arrays of different shape, also differ
+                        changed = True
+                    if changed:
+                        logging.warning(f"Changing key {k} in group {group} from {d[k]} to {v}")
                 d[k] = v
 
     def get(self, group, key):
@@ -107,7 +112,7 @@ class volparams(object):
         """
 
         if not hasattr(self, group):
-            raise KeyError(f'No group in CNMFParams named {group}')
+            raise KeyError(f'No group in volparams named {group}')
 
         d = getattr(self, group)
         if key not in d:
@@ -123,7 +128,7 @@ class volparams(object):
         """
 
         if not hasattr(self, group):
-            raise KeyError(f'No group in CNMFParams named {group}')
+            raise KeyError(f'No group in volparams named {group}')
 
         return getattr(self, group)
 
