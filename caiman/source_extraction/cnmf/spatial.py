@@ -25,6 +25,7 @@ import time
 
 import caiman.mmapping
 import caiman.utils.stats
+import caiman.low_memory
 
 def update_spatial_components(Y, C=None, f=None, A_in=None, sn=None, dims=None,
                               min_size=3, max_size=8, dist=3,
@@ -994,6 +995,23 @@ def computing_indicator(Y, A_in, b, C, f, nb, method, dims, min_size, max_size, 
             not_px = ~px
 
             if nb > 1:
+                _svd_thresh = int(caiman.low_memory.profile_settings().get(
+                    "svd_min_bytes", 8 << 30))
+                if (caiman.low_memory.is_enabled() and 'memmap' in str(type(Y))
+                        and Y.shape[-1] * len(np.flatnonzero(not_px)) > _svd_thresh):
+                    # low-memory mode: rank-nb background via streamed
+                    # randomized SVD on the not-pixel rows. Avoids the
+                    # whole-array fancy-index copy Y[not_px, :] plus sklearn
+                    # NMF's float64 internals (together ~2-3x movie size).
+                    _rows = np.flatnonzero(not_px)
+                    _U, _s, _Vt = caiman.low_memory.streamed_svd_rows(
+                        Y, _rows, nb, n_iter=3)
+                    f = _s[:, None] * _Vt
+                    # NMF 语义要求非负；负分量置零后一轮块内精修不必要——
+                    # 下游 HALS4shape_bckgrnd/update 会继续迭代 f
+                    f = np.maximum(f, 0)
+                    del _U, _s, _Vt
+                else:
                     f = NMF(nb, init='nndsvda').fit(np.maximum(Y[not_px, :], np.float64(0))).components_
             else:
                 if Y.shape[-1] < 30000:
