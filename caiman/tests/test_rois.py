@@ -7,15 +7,15 @@ from caiman.base.rois import distance_masks
 
 
 def _reference(a, b, cm_a, cm_b, max_dist):
-    """Pair by pair definition of the matrix that distance_masks returns."""
+    """Pair by pair weighted Jaccard distance, which distance_masks should return."""
+    a, b = a.toarray(), b.toarray()
     D = np.ones((a.shape[-1], b.shape[-1]))
     for i in range(a.shape[-1]):
         for j in range(b.shape[-1]):
             if np.linalg.norm(np.array(cm_a[i]) - np.array(cm_b[j])) < max_dist:
-                union = (a[:, [i]] + b[:, [j]]).sum()
-                inter = np.array(a[:, i].T.dot(b[:, j]).todense()).squeeze()
+                union = np.maximum(a[:, i], b[:, j]).sum()
                 if union > 0:
-                    D[i, j] = 1 - 1. * inter / (union - inter)
+                    D[i, j] = 1 - np.minimum(a[:, i], b[:, j]).sum() / union
     return D
 
 
@@ -46,3 +46,18 @@ def test_distance_masks_chains_consecutive_sessions():
     assert [d.shape for d in D] == [(3, 5), (5, 2)]
     for k, d in enumerate(D):
         assert np.array_equal(d, _reference(masks[k], masks[k + 1], cms[k], cms[k + 1], 6))
+
+
+def test_distance_masks_weighted():
+    rng = np.random.default_rng(2)
+    a, b = (_random_masks(rng, 40, n, float) for n in (6, 5))
+    a.data, b.data = rng.random(a.nnz), rng.random(b.nnz)
+    cm_a, cm_b = rng.integers(0, 20, (6, 2)), rng.integers(0, 20, (5, 2))
+    D = distance_masks([a, b], [cm_a, cm_b], max_dist=10)[0]
+    np.testing.assert_allclose(D, _reference(a, b, cm_a, cm_b, 10), atol=1e-12)
+
+
+def test_distance_masks_identical_masks_have_zero_distance():
+    for values in (np.ones(5, bool), np.full(5, 0.5), np.full(5, 255, np.uint8)):
+        mask = scipy.sparse.csc_matrix(values[:, None])
+        assert distance_masks([mask, mask], [[(0, 0)], [(0, 0)]], max_dist=10)[0] == 0, values.dtype

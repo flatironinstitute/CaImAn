@@ -713,7 +713,7 @@ def norm_nrg(a: np.ndarray) -> np.ndarray:
 def distance_masks(M_s:list, cm_s: list[list], max_dist: float, enclosed_thr: Optional[float] = None) -> list:
     """
     Compute distance matrix based on an intersection over union metric. Matrix are compared in order,
-    with matrix i compared with matrix i+1
+    with matrix i compared with matrix i+1. Non-binary masks are compared with the weighted Jaccard distance.
 
     Args:
         M_s: tuples of 1-D arrays
@@ -753,7 +753,7 @@ def distance_masks(M_s:list, cm_s: list[list], max_dist: float, enclosed_thr: Op
         cmgt_comp = np.array(cmgt_comp)
         cmtest_comp = np.array(cmtest_comp)
         if enclosed_thr is not None:
-            gt_val = gt_comp.T.dot(gt_comp).diagonal()
+            gt_val = np.asarray(gt_comp.sum(axis=0)).ravel()
 
         # only pairs of components with centroids closer than max_dist can overlap
         near = [(i, j) for i in range(nb_gt) if nb_test
@@ -762,21 +762,23 @@ def distance_masks(M_s:list, cm_s: list[list], max_dist: float, enclosed_thr: Op
             rows, cols = np.array(near).T
             gt_csc = gt_comp.tocsc()
             test_csc = test_comp.tocsc()
-            intersections = gt_csc.T.dot(test_csc).tocsr()
 
-            # process the pairs in chunks to bound the memory used by the unions
+            # process the pairs in chunks to bound the memory used
             for start in range(0, len(rows), 10000):
                 r = rows[start:start + 10000]
                 c = cols[start:start + 10000]
-                union = np.asarray((gt_csc[:, r] + test_csc[:, c]).sum(axis=0)).ravel()
-                intersection = np.asarray(intersections[r, c]).ravel()
+                gt_pairs, test_pairs = gt_csc[:, r], test_csc[:, c]
 
-                # intersection is removed from union since union contains twice the overlapping area
+                # the sums of the pixelwise minimum and maximum are the intersection and union of binary
+                # masks, and give the weighted Jaccard distance otherwise
+                intersection = np.asarray(gt_pairs.minimum(test_pairs).sum(axis=0)).ravel()
+                union = np.asarray(gt_pairs.maximum(test_pairs).sum(axis=0)).ravel()
+
                 # having the values in this format 0-1 is helpful for the hungarian algorithm that follows
                 overlapping = union > 0
                 r, c = r[overlapping], c[overlapping]
                 union, intersection = union[overlapping], intersection[overlapping]
-                D[r, c] = 1 - 1. * intersection / (union - intersection)
+                D[r, c] = 1 - intersection / union
                 if enclosed_thr is not None:
                     enclosed = (intersection == gt_val[c]) | (intersection == gt_val[r])
                     D[r[enclosed], c[enclosed]] = np.minimum(D[r[enclosed], c[enclosed]], 0.5)
