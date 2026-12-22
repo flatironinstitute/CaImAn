@@ -695,10 +695,14 @@ def norm_nrg(a: np.ndarray) -> np.ndarray:
     """
     Construct an array of the same shape as a containing energy
     (squared values) accumulated from highest to lowest-valued pixel,
-    normalized so the maximum value is 1. This version maintains ties
-    between pixel values, such that in each set of tied pixels, each pixel
-    in the set gets the total energy from all pixels in that set added to its 
-    cumulative energy.
+    normalized so the maximum value is 1. This version includes these tweaks:
+    - maintains ties between pixel values, such that in each set of tied pixels,
+      each pixel in the set gets the total energy from all pixels in that set 
+      added to its cumulative energy.
+    - interpolates such that the midpoints *between* output values for each pixel
+      (or set of tied pixels) are the actual cumulative energy for adding the lower-
+      valued pixel. This makes for less surprising contour behavior (particularly
+      with uniform patches of nonzero pixels).
     """
     if a.size == 0:
         return a.copy()
@@ -707,7 +711,13 @@ def norm_nrg(a: np.ndarray) -> np.ndarray:
     energy = vals_asc ** 2 * counts  # each energy value is multiplied by its frequency to get the same total
     cumEn = np.cumsum(energy[::-1])[::-1]  # accumulate from high to low
     cumEn /= cumEn[0]
-    return np.reshape(cumEn[inds_inv], a.shape)
+    
+    # now consider these the values for the borders outside each pixel region,
+    # i.e. from -0.5 (outside smallest pixels) to len(vals_asc)-0.5
+    # and len(vals_asc)+0.5 ("inside" largest pixels) gets value 0
+    cumEn = np.append(cumEn, [0.])
+    cumEn_inds = np.arange(len(vals_asc) + 1) - 0.5
+    return np.interp(inds_inv, cumEn_inds, cumEn)
 
 
 def distance_masks(M_s:list, cm_s: list[list], max_dist: float, enclosed_thr: Optional[float] = None) -> list:
