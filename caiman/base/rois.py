@@ -720,10 +720,11 @@ def norm_nrg(a: np.ndarray) -> np.ndarray:
     return np.interp(inds_inv, cumEn_inds, cumEn)
 
 
-def distance_masks(M_s:list, cm_s: list[list], max_dist: float, enclosed_thr: Optional[float] = None) -> list:
+def distance_masks(M_s:list, cm_s: list[list], max_dist: float, enclosed_thr: Optional[float] = None,
+                   chunk_size: int = 10000) -> list:
     """
     Compute distance matrix based on an intersection over union metric. Matrix are compared in order,
-    with matrix i compared with matrix i+1
+    with matrix i compared with matrix i+1. Non-binary masks are compared with the weighted Jaccard distance.
 
     Args:
         M_s: tuples of 1-D arrays
@@ -738,6 +739,10 @@ def distance_masks(M_s:list, cm_s: list[list], max_dist: float, enclosed_thr: Op
 
         enclosed_thr: float
             if not None set distance to at most the specified value when ground truth is a subset of inferred
+
+        chunk_size: int
+            number of pairs of nearby components to process at once. Lower values use less memory; the
+            result does not depend on it
 
     Returns:
         D_s: list of matrix distances
@@ -763,41 +768,43 @@ def distance_masks(M_s:list, cm_s: list[list], max_dist: float, enclosed_thr: Op
         cmgt_comp = np.array(cmgt_comp)
         cmtest_comp = np.array(cmtest_comp)
         if enclosed_thr is not None:
-            gt_val = gt_comp.T.dot(gt_comp).diagonal()
-        for i in range(nb_gt):
-            # for each components of gt
-            k = gt_comp[:, np.repeat(i, nb_test)] + test_comp
-            # k is correlation matrix of this neuron to every other of the test
-            for j in range(nb_test):   # for each components on the tests
-                dist = np.linalg.norm(cmgt_comp[i] - cmtest_comp[j])
-                                       # we compute the distance of this one to the other ones
-                if dist < max_dist:
-                                       # union matrix of the i-th neuron to the jth one
-                    union = k[:, j].sum()
-                                       # we could have used OR for union and AND for intersection while converting
-                                       # the matrice into real boolean before
+            gt_val = np.asarray(gt_comp.sum(axis=0)).ravel()
 
-                    # product of the two elements' matrices
-                    # we multiply the boolean values from the jth omponent to the ith
-                    intersection = np.array(gt_comp[:, i].T.dot(test_comp[:, j]).todense()).squeeze()
+        # only pairs of components with centroids closer than max_dist can overlap
+        rows = []
+        cols = []
+        if nb_test > 0:
+            for i in range(nb_gt):
+                dists = np.linalg.norm(cmtest_comp[:nb_test] - cmgt_comp[i], axis=1)
+                for j in np.flatnonzero(dists < max_dist):
+                    rows.append(i)
+                    cols.append(j)
 
-                    # if we don't have even a union this is pointless
-                    if union > 0:
+        gt_csc = gt_comp.tocsc()
+        test_csc = test_comp.tocsc()
 
-                        # intersection is removed from union since union contains twice the overlapping area
-                        # having the values in this format 0-1 is helpful for the hungarian algorithm that follows
-                        D[i, j] = 1 - 1. * intersection / \
-                            (union - intersection)
-                        if enclosed_thr is not None:
-                            if intersection == gt_val[j] or intersection == gt_val[i]:
-                                D[i, j] = min(D[i, j], 0.5)
-                    else:
-                        D[i, j] = 1.
+        # process the pairs in chunks to bound the memory used
+        for start in range(0, len(rows), chunk_size):
+            r = np.array(rows[start:start + chunk_size])
+            c = np.array(cols[start:start + chunk_size])
+            gt_pairs, test_pairs = gt_csc[:, r], test_csc[:, c]
 
-                    if np.isnan(D[i, j]):
-                        raise Exception('Nan value produced. Error in inputs')
-                else:
-                    D[i, j] = 1
+            # the sums of the pixelwise minimum and maximum are the intersection and union of binary
+            # masks, and give the weighted Jaccard distance otherwise
+            intersection = np.asarray(gt_pairs.minimum(test_pairs).sum(axis=0)).ravel()
+            union = np.asarray(gt_pairs.maximum(test_pairs).sum(axis=0)).ravel()
+
+            # pairs where both masks are empty keep the default distance of 1
+            nonempty = union > 0
+            r, c = r[nonempty], c[nonempty]
+            union, intersection = union[nonempty], intersection[nonempty]
+            D[r, c] = 1 - intersection / union
+            if enclosed_thr is not None:
+                enclosed = (intersection == gt_val[c]) | (intersection == gt_val[r])
+                D[r[enclosed], c[enclosed]] = np.minimum(D[r[enclosed], c[enclosed]], 0.5)
+
+            if np.isnan(D[r, c]).any():
+                raise Exception('Nan value produced. Error in inputs')
 
         D_s.append(D)
     return D_s
