@@ -61,3 +61,12 @@ def test_distance_masks_identical_masks_have_zero_distance():
     for values in (np.ones(5, bool), np.full(5, 0.5), np.full(5, 255, np.uint8)):
         mask = scipy.sparse.csc_matrix(values[:, None])
         assert distance_masks([mask, mask], [[(0, 0)], [(0, 0)]], max_dist=10)[0] == 0, values.dtype
+
+
+def test_distance_masks_chunk_size_does_not_change_result():
+    rng = np.random.default_rng(3)
+    a, b = (_random_masks(rng, 40, n, float) for n in (6, 5))
+    cms = [np.zeros((6, 2)), np.zeros((5, 2))]  # all 30 pairs are close enough
+    expected = distance_masks([a, b], cms, max_dist=10)[0]
+    for chunk_size in (1, 7, 30):
+        assert np.array_equal(distance_masks([a, b], cms, max_dist=10, chunk_size=chunk_size)[0], expected)
