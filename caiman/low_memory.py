@@ -91,7 +91,11 @@ def profile_settings() -> dict:
 
 def _env_flag():
     v = os.environ.get("CAIMAN_LOW_MEMORY", "").strip().lower()
-    return v in ("1", "true", "yes", "on")
+    # Any non-off value enables the mode: a bare "1", a boolean word, or a
+    # strength profile name ("conservative"/"balanced"/"fast"). Only explicit
+    # off values disable it. (The old "1/true/yes/on" whitelist silently
+    # disabled every gate when a profile name was injected.)
+    return v not in ("", "0", "false", "no", "off")
 
 
 def is_enabled() -> bool:
