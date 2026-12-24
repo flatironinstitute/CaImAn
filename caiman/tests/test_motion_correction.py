@@ -150,3 +150,24 @@ def test_motion_correct_rigid():
 
 def test_motion_correct_rigid_3d():
     _test_motion_correct_rigid(3)
+
+
+def _test_apply_shifts_movie_memmap(D):
+    Y, _, _, _, _, _, shifts = gen_data(D, T=20)
+    fname = cm.movie(Y).save('testMovie.tif')
+    mc = MotionCorrect(fname, is3D=(D == 3))
+    mc.shifts_rig = list(shifts)
+    Y_cor = np.asarray(mc.apply_shifts_movie(fname), dtype=np.float32)
+    npt.assert_equal(Y_cor.shape, Y.shape)
+    for order in ('F', 'C'):
+        fname_mmap = mc.apply_shifts_movie(fname, save_memmap=True, order=order)
+        npt.assert_equal(cm.load_memmap(fname_mmap)[1], Y.shape[1:])
+        npt.assert_array_equal(cm.load(fname_mmap), Y_cor)
+
+
+def test_apply_shifts_movie_memmap():
+    _test_apply_shifts_movie_memmap(2)
+
+
+def test_apply_shifts_movie_memmap_3d():
+    _test_apply_shifts_movie_memmap(3)
