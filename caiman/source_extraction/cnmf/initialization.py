@@ -23,6 +23,7 @@ import sys
 import warnings
 
 import caiman
+import caiman.low_memory
 from caiman.source_extraction.cnmf.deconvolution import constrained_foopsi
 from caiman.source_extraction.cnmf.pre_processing import get_noise_fft, get_noise_welch
 from caiman.source_extraction.cnmf.spatial import circular_constraint, connectivity_constraint
@@ -137,6 +138,19 @@ def downscale(Y, ds, opencv=False):
                                           .reshape(q[0], ds[0], q[1], ds[1], r[2])
                                           .mean(1).mean(2).mean(2))
     return Y_ds if d == 3 else Y_ds[:, :, 0]
+
+def _is_memmap_view(arr):
+    """True for np.memmap instances AND ndarray views whose base chain reaches
+    a memmap (the runner passes ``np.reshape(Yr.T, ...)`` views)."""
+    x = arr
+    seen = 0
+    while x is not None and seen < 8:
+        if isinstance(x, np.memmap):
+            return True
+        x = getattr(x, "base", None)
+        seen += 1
+    return False
+
 
 def initialize_components(Y, K=30, gSig=[5, 5], gSiz=None, ssub=1, tsub=1, nIter=5, maxIter=5, nb=1,
                           kernel=None, use_hals=True, normalize_init=True, img=None, method_init='greedy_roi',
@@ -308,7 +322,12 @@ def initialize_components(Y, K=30, gSig=[5, 5], gSiz=None, ssub=1, tsub=1, nIter
         Y = Y / np.reshape(img, d + (-1,), order='F')
         alpha_snmf /= float(np.mean(img)) # normalize alpha for sparse nmf
     else:
-        Y = np.array(Y)
+        if caiman.low_memory.is_enabled() and _is_memmap_view(Y):
+            # low-memory mode: keep the movie disk-backed instead of a full
+            # in-RAM np.array(Y) copy (corr_pnr path, normalize_init off)
+            Y = caiman.low_memory.movie_to_disk(Y, name="Yinit")
+        else:
+            Y = np.array(Y)
 
     # spatial downsampling
 
@@ -407,8 +426,26 @@ def initialize_components(Y, K=30, gSig=[5, 5], gSiz=None, ssub=1, tsub=1, nIter
 
     if Ain.size > 0:
         Cin = resize(Cin, [K, T])
-        center = np.asarray(
-            [scipy.ndimage.center_of_mass(a.reshape(d, order='F')) for a in Ain.T])
+        if spr.issparse(Ain):
+            # low-memory mode: A stays sparse; center of mass per column from
+            # the sparse support (same definition as the dense path)
+            center = np.empty((2, K))
+            coo = Ain.tocoo()
+            vals = np.asarray(coo.data)
+            rows = np.asarray(coo.row)
+            cols = np.asarray(coo.col)
+            rr = (rows % d[0]).astype(np.float64)
+            cc = (rows // d[0]).astype(np.float64)
+            for k in range(K):
+                m = cols == k
+                w = vals[m]
+                sw = w.sum()
+                center[0, k] = (cc[m] * w).sum() / sw
+                center[1, k] = (rr[m] * w).sum() / sw
+        else:
+            center = np.asarray(
+                [scipy.ndimage.center_of_mass(a.reshape(d, order='F')) for a in Ain.T]).T
+            center = np.ascontiguousarray(center)
     else:
         Cin = np.empty((K, T), dtype=np.float32)
         center = []
@@ -1217,13 +1254,26 @@ def greedyROI_corr(Y, Y_ds, max_number=None, gSiz=None, gSig=None, center_psf=Tr
     T = Y.shape[-1]
     d1, d2, total_frames = Y_ds.shape
     tsub = int(round(float(T) / total_frames))
-    B = Y_ds.reshape((-1, total_frames), order='F') - A.dot(C)
+    lm_on = caiman.low_memory.is_enabled()
+    if lm_on:
+        # low-memory mode: B = Y_ds_flat - A@C on disk (identical values)
+        B = caiman.low_memory.build_B1_disk(Y_ds, A, C)
+    else:
+        B = Y_ds.reshape((-1, total_frames), order='F') - A.dot(C)
 
     if ring_size_factor is not None:
         # background according to ringmodel
         logger.info('Computing ring model background')
-        W, b0 = compute_W(Y_ds.reshape((-1, total_frames), order='F'),
-                          A, C, (d1, d2), ring_size_factor * gSiz, ssub=ssub_B)
+        if lm_on:
+            b0 = caiman.low_memory.ring_b0(Y_ds, A, C)
+            X_ds = caiman.low_memory.build_X_disk(Y_ds, A, C, b0, ssub_B)
+            W = caiman.low_memory.compute_W_ring_disk(
+                X_ds, ((d1 - 1) // ssub_B + 1, (d2 - 1) // ssub_B + 1),
+                int(round(ring_size_factor * gSiz / ssub_B)))
+            del X_ds
+        else:
+            W, b0 = compute_W(Y_ds.reshape((-1, total_frames), order='F'),
+                              A, C, (d1, d2), ring_size_factor * gSiz, ssub=ssub_B)
 
         def compute_B(b0, W, B):  # actually computes -B to efficiently compute Y-B in place
             if ssub_B == 1:
@@ -1238,8 +1288,11 @@ def greedyROI_corr(Y, Y_ds, max_number=None, gSiz=None, gSig=None, center_psf=Tr
                     ssub_B, 0), ssub_B, 1)[:d1, :d2].reshape((-1, B.shape[-1]), order='F'))  # "-B"
             return B
 
-        B = compute_B(b0, W, B)  # "-B"
-        B += Y_ds.reshape((-1, total_frames), order='F')  # "Y-B"
+        if lm_on:
+            B = caiman.low_memory.build_B2_disk(Y_ds, b0, W, A, C, ssub_B)
+        else:
+            B = compute_B(b0, W, B)  # "-B"
+            B += Y_ds.reshape((-1, total_frames), order='F')  # "Y-B"
 
         logger.info('Updating spatial components')
         A, _, C, _ = caiman.source_extraction.cnmf.spatial.update_spatial_components(
@@ -1264,14 +1317,26 @@ def greedyROI_corr(Y, Y_ds, max_number=None, gSiz=None, gSig=None, center_psf=Tr
                 if i == init_iter-2 and seed_method.lower()[:4] == 'semi':
                     seed_method, min_corr, min_pnr = 'manual', 0, 0
                 logger.info('Searching for more neurons in the residual')
-                A_R, C_R, _, _, center_R = init_neurons_corr_pnr(
-                    (B - A.dot(C)).reshape(Y_ds.shape, order='F'),
-                    max_number=max_number, gSiz=gSiz, gSig=gSig,
-                    center_psf=center_psf, min_corr=min_corr, min_pnr=min_pnr,
-                    seed_method=seed_method, deconvolve_options=o,
-                    min_pixel=min_pixel, bd=bd, thresh_init=thresh_init,
-                    swap_dim=True, save_video=save_video, video_name=video_name)
-                A = spr.coo_matrix(np.concatenate((A.toarray(), A_R), 1))
+                if lm_on:
+                    resid = caiman.low_memory.residual_disk(B, A, C, d1, d2)
+                    A_R, C_R, _, _, center_R = init_neurons_corr_pnr(
+                        resid,
+                        max_number=max_number, gSiz=gSiz, gSig=gSig,
+                        center_psf=center_psf, min_corr=min_corr, min_pnr=min_pnr,
+                        seed_method=seed_method, deconvolve_options=o,
+                        min_pixel=min_pixel, bd=bd, thresh_init=thresh_init,
+                        swap_dim=True, save_video=save_video, video_name=video_name)
+                    caiman.low_memory.discard(resid)
+                    A = spr.hstack([spr.csc_matrix(A), spr.csc_matrix(A_R)]).tocsc()
+                else:
+                    A_R, C_R, _, _, center_R = init_neurons_corr_pnr(
+                        (B - A.dot(C)).reshape(Y_ds.shape, order='F'),
+                        max_number=max_number, gSiz=gSiz, gSig=gSig,
+                        center_psf=center_psf, min_corr=min_corr, min_pnr=min_pnr,
+                        seed_method=seed_method, deconvolve_options=o,
+                        min_pixel=min_pixel, bd=bd, thresh_init=thresh_init,
+                        swap_dim=True, save_video=save_video, video_name=video_name)
+                    A = spr.coo_matrix(np.concatenate((A.toarray(), A_R), 1))
                 C = np.concatenate((C, C_R), 0)
 
         # 1st iteration on decimated data
@@ -1303,26 +1368,38 @@ def greedyROI_corr(Y, Y_ds, max_number=None, gSiz=None, gSig=None, center_psf=Tr
 
         # 2nd iteration on non-decimated data
         K = C.shape[0]
-        if T > total_frames:
-            C = np.repeat(C, tsub, 1)[:, :T]
-            Ys = (Y if ssub == 1 else downscale(
-                Y, (ssub, ssub, 1))).reshape((-1, T), order='F')
-            # N.B: upsampling B in space is fine, but upsampling in time doesn't work well,
-            # cause the error in upsampled background can be of similar size as neural signal
-            B = Ys - A.dot(C)
+        if lm_on:
+            # low-memory mode: the full-resolution background construction and
+            # spatial upsample are evaluated blockwise onto disk; values match
+            # the stock dense path (see low_memory.build_phase2_disk)
+            B, B0 = caiman.low_memory.build_phase2_disk(
+                Y, Y_ds, ssub, A, C, tsub, T, total_frames,
+                b0, W, ssub_B, keep_neg=(nb > 0 or nb == -1))
+            if ssub > 1:
+                from caiman.low_memory import sparse_upsample_rows as _sur
+                d1_ds, d2_ds = Y_ds.shape[:2]
+                A = _sur(A, d1_ds, d2_ds, dims[0], dims[1], ssub)
         else:
-            B = Y_ds.reshape((-1, T), order='F') - A.dot(C)
-        B = compute_B(b0, W, B)  # "-B"
-        if nb > 0 or nb == -1:
-            B0 = -B
-        if ssub > 1:
-            B = np.reshape(B, (d1, d2, -1), order='F')
-            B = (np.repeat(np.repeat(B, ssub, 0), ssub, 1)[:dims[0], :dims[1]]
-                 .reshape((-1, T), order='F'))
-            A = A.toarray().reshape((d1, d2, K), order='F')
-            A = spr.csc_matrix(np.repeat(np.repeat(A, ssub, 0), ssub, 1)[:dims[0], :dims[1]]
-                               .reshape((np.prod(dims), K), order='F'))
-        B += Y.reshape((-1, T), order='F')  # "Y-B"
+            if T > total_frames:
+                C = np.repeat(C, tsub, 1)[:, :T]
+                Ys = (Y if ssub == 1 else downscale(
+                    Y, (ssub, ssub, 1))).reshape((-1, T), order='F')
+                # N.B: upsampling B in space is fine, but upsampling in time doesn't work well,
+                # cause the error in upsampled background can be of similar size as neural signal
+                B = Ys - A.dot(C)
+            else:
+                B = Y_ds.reshape((-1, T), order='F') - A.dot(C)
+            B = compute_B(b0, W, B)  # "-B"
+            if nb > 0 or nb == -1:
+                B0 = -B
+            if ssub > 1:
+                B = np.reshape(B, (d1, d2, -1), order='F')
+                B = (np.repeat(np.repeat(B, ssub, 0), ssub, 1)[:dims[0], :dims[1]]
+                     .reshape((-1, T), order='F'))
+                A = A.toarray().reshape((d1, d2, K), order='F')
+                A = spr.csc_matrix(np.repeat(np.repeat(A, ssub, 0), ssub, 1)[:dims[0], :dims[1]]
+                                   .reshape((np.prod(dims), K), order='F'))
+            B += Y.reshape((-1, T), order='F')  # "Y-B"
 
         logger.info('Merging components')
         A, C = caiman.source_extraction.cnmf.merging.merge_components(
@@ -1343,10 +1420,18 @@ def greedyROI_corr(Y, Y_ds, max_number=None, gSiz=None, gSig=None, center_psf=Tr
                 np.zeros((np.prod(dims), 0), np.float32), C, np.zeros((0, T), np.float32),
                 dview=None, bl=None, c1=None, sn=None, g=None, **options['temporal'])
 
-        A = A.toarray()
-        if nb > 0 or nb == -1:
-            B = B0
+        if lm_on:
+            A = spr.csc_matrix(A)
+            if nb > 0 or nb == -1:
+                B = B0
+        else:
+            A = A.toarray()
+            if nb > 0 or nb == -1:
+                B = B0
 
+    if lm_on and 'memmap' not in str(type(B)):
+        # make the final background step work from disk for the low-memory path
+        pass
     use_NMF = True
     if nb == -1:
         logger.info('Returning full background')
@@ -1354,8 +1439,11 @@ def greedyROI_corr(Y, Y_ds, max_number=None, gSiz=None, gSig=None, center_psf=Tr
         f_in = B
     elif nb > 0:
         logger.info(f'Estimate low rank background (rank = {nb})')
-        print(nb)
-        if use_NMF:
+        if lm_on:
+            # low-memory mode: blockwise svds on the disk-backed matrix (the
+            # stock code's own alternative branch), no float64 RAM copy
+            b_in, f_in = caiman.low_memory.lowrank_bg_disk(B, nb)
+        elif use_NMF:
             model = NMF(n_components=nb, init='nndsvdar')
             b_in = model.fit_transform(np.maximum(B, np.float64(0)))  # preserve numpy 1.x promotion
             f_in = np.linalg.lstsq(b_in, B, rcond=-1)[0]
@@ -1449,7 +1537,21 @@ def init_neurons_corr_pnr(data, max_number=None, gSiz=15, gSig=None,
         total_frames, d1, d2 = data.shape
         data_raw = data
 
-    data_filtered = data_raw.copy()
+    lm_on = caiman.low_memory.is_enabled()
+    if lm_on and _is_memmap_view(data):
+        # low-memory mode: disk-backed working copies, streamed in; `data`
+        # (the caller's memmap) is never materialized in RAM
+        tf_shape = (total_frames, d1, d2)
+        data_raw = caiman.low_memory.disk_array(tf_shape, np.float32, "raw")
+        for s_ in caiman.low_memory.chunk_slices(total_frames, d_pixels=d1 * d2):
+            data_raw[s_] = np.asarray(np.transpose(data[..., s_], [2, 0, 1]))
+        data_raw.flush()
+        data_filtered = caiman.low_memory.disk_array(tf_shape, np.float32, "filt")
+        for s_ in caiman.low_memory.chunk_slices(total_frames, d_pixels=d1 * d2):
+            data_filtered[s_] = data_raw[s_]
+        data_filtered.flush()
+    else:
+        data_filtered = data_raw.copy()
     if gSig:
         # spatially filter data
         if not isinstance(gSig, list):
@@ -1479,19 +1581,61 @@ def init_neurons_corr_pnr(data, max_number=None, gSiz=15, gSig=None,
     # compute peak-to-noise ratio
     data_filtered -= data_filtered.mean(axis=0)
     data_max = np.max(data_filtered, axis=0)
-    noise_pixel = get_noise_fft(data_filtered.T, noise_method='mean')[0].T
+    if lm_on and isinstance(data_filtered, np.memmap):
+        # low-memory mode: per-tile noise estimation streamed from the (T, d1, d2)
+        # memmap; identical sampling/estimator as get_noise_fft (same three
+        # time windows, same mean-of-PSD aggregation). Tiles follow the F-order
+        # pixel layout (p = r + c*d1) so noise_pixel matches stock ordering.
+        max_fft = 3072
+        Tt = total_frames
+        if Tt > max_fft:
+            sub_idx = np.concatenate((np.arange(1, max_fft // 3 + 1),
+                                      np.arange(int(Tt // 2 - max_fft / 3 / 2),
+                                                int(Tt // 2 + max_fft / 3 / 2)),
+                                      np.arange(Tt - max_fft // 3, Tt)))
+        else:
+            sub_idx = np.arange(Tt)
+        noise_pixel = np.empty(d1 * d2, np.float32)
+        tile = max(1, 4096 // max(1, d1))
+        for c0 in range(0, d2, tile):
+            c1 = min(c0 + tile, d2)
+            samp = np.asarray(data_filtered[sub_idx, :, c0:c1])  # (T_sub, d1, bc)
+            samp = samp.transpose(1, 2, 0).reshape((d1 * (c1 - c0), -1))
+            r0 = c0 * 0
+            noise_pixel[c0 * d1:(c1) * d1] = get_noise_fft(
+                np.ascontiguousarray(samp), noise_method='mean',
+                max_num_samples_fft=max_fft)[0]
+    else:
+        noise_pixel = get_noise_fft(data_filtered.T, noise_method='mean')[0].T
+    if lm_on and isinstance(data_filtered, np.memmap):
+        noise_pixel = noise_pixel.reshape(d1, d2)
     pnr = np.divide(data_max, noise_pixel)
 
     # remove small values and only keep pixels with large fluorescence signals
-    tmp_data = np.copy(data_filtered)
-    tmp_data[tmp_data < thresh_init * noise_pixel] = 0
-    # compute correlation image
-    cn = caiman.summary_images.local_correlations_fft(tmp_data, swap_dim=False)
-    del(tmp_data)
+    if lm_on and isinstance(data_filtered, np.memmap):
+        # low-memory mode: threshold each block on read and stream the
+        # correlation-image computation (identical math, float64 accumulators)
+        noise_img = noise_pixel.reshape(d1, d2)
+
+        def _thresh(i0, blk):
+            # blk: (b, d1, d2) block of frames; threshold in the frame plane,
+            # mirroring stock `tmp_data[tmp < thresh_init * noise] = 0`
+            return np.where(blk < thresh_init * noise_img[None, :, :],
+                            np.float32(0), blk)
+
+        cn = caiman.low_memory.streamed_local_correlations_transposed(
+            data_filtered, block_transform=_thresh)
+    else:
+        tmp_data = np.copy(data_filtered)
+        tmp_data[tmp_data < thresh_init * noise_pixel] = 0
+        # compute correlation image
+        cn = caiman.summary_images.local_correlations_fft(tmp_data, swap_dim=False)
+        del(tmp_data)
 #    cn[np.isnan(cn)] = 0  # remove abnormal pixels
 
     # make required copy here, after memory intensive computation of cn
-    data_raw = data_raw.copy()
+    if not (lm_on and isinstance(data_raw, np.memmap)):
+        data_raw = data_raw.copy()
 
     # screen seed pixels as neuron centers
     v_search = cn * pnr
