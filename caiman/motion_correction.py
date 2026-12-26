@@ -502,7 +502,7 @@ class MotionCorrect(object):
             fname_tot = caiman.paths.fn_relocated(fname_tot)
             big_mov = np.memmap(fname_tot, mode='w+', dtype=np.float32,
                         shape=caiman.mmapping.prepare_shape((np.prod(dims[1:]), dims[0])), order=order)
-            big_mov[:] = np.reshape(m_reg.transpose(1, 2, 0), (np.prod(dims[1:]), dims[0]), order='F')
+            big_mov[:] = np.reshape(np.moveaxis(m_reg, 0, -1), (np.prod(dims[1:]), dims[0]), order='F')
             big_mov.flush()
             del big_mov
             return fname_tot
