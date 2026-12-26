@@ -621,3 +621,13 @@ def test_reconstructed_movie(voltron_like_movie, voltron_estimates):
     assert np.isfinite(movie).all()
     assert movie.min() == 0
     assert movie.max() == 1
+
+
+def test_reconstructed_movie_without_spikes(voltron_like_movie):
+    from caiman.source_extraction.volpy.utils import reconstructed_movie
+    fname, (frames, _, d2), rois, _, _ = voltron_like_movie
+    estimates = {'weights': rois[:1].astype(float), 't_rec': np.zeros((1, frames))}
+
+    movie = reconstructed_movie(estimates, fnames=fname, idx=[0], scope=(0, 300), flip_signal=True)
+
+    npt.assert_array_equal(movie[:, :, 2 * d2:], 0)
