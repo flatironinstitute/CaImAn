@@ -13,6 +13,7 @@ from PySide6 import QtWidgets
 from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QShortcut
 
+from argparse import ArgumentParser, Namespace, ArgumentTypeError, Action
 import cv2
 import h5py
 import numpy as np
@@ -168,10 +169,11 @@ def show_neuron():
     else:
         p1.plot(x=np.array(pp)[:,0], y=np.array(pp)[:,1], pen=pen)
 
-def load():
+def load(fpath:str|None = None):
     global summary_images, dims, cur_img, p1
-    fpath = F.getOpenFileName(caption='Load Summary Images',
-                          filter='TIFF (*.tif);;HDF5 (*.h5 *.hdf5)')[0]
+    if fpath is None:
+        fpath = F.getOpenFileName(caption='Load Summary Images',
+                          filter='TIFF (*.tif *.tiff);;HDF5 (*.h5 *.hdf5)')[0]
     summary_images = cm.load(fpath)
     summary_images = summary_images.transpose([0, 2, 1])
     summary_images = np.flip(summary_images, axis=2)
@@ -181,10 +183,10 @@ def load():
     img.setImage(cur_img)
     p1.setAspectLocked()   
 
-def load_rois():
+def load_rois(rpath:str|None = None):
     global summary_images, neuron_list, all_pts, all_centers, all_ROIs, dims
-    fpath = F.getOpenFileName(caption='Load ROIS',
-                          filter='HDF5 (*.h5 *.hdf5);;TIFF (*.tif)')[0]
+    fpath = rpath if rpath else F.getOpenFileName(caption='Load ROIS',
+                          filter='HDF5 (*.h5 *.hdf5);;TIFF (*.tif *.tiff)')[0]
     with h5py.File(fpath, "r") as f:
         l_ROIs = np.array(list(f[list(f.keys())[0]]))
     l_ROIs = np.flip(l_ROIs, axis=1)
@@ -295,9 +297,10 @@ def overlay(all_ROIs):
         img_overlay.setZValue(10) # make sure this image is on top
         img_overlay.setOpacity(0.2)   
 
-if __name__ == "__main__":    
+def start_gui(fpath:str|None = None, rpath:str|None = None):
     ## Always start by initializing Qt (only once per application)
-    if sys.platform == 'darwin':
+    global F, img, all_pts, all_centers, all_ROIs, pts, p1, neuron_list, pars_action
+    if sys.platform == "darwin":
         PySide6.QtWidgets.QApplication.setStyle("fusion")
     app = QApplication(sys.argv)
 
@@ -345,7 +348,7 @@ if __name__ == "__main__":
     pars_action = Parameter.create(name='params_action', type='group', children=params_action) 
     neuron_action.setParameters(pars_action, showTop=False)
     neuron_action.setWindowTitle('Parameter Action')
-    mode = pars_action.getValues()['MODE'][0]
+    mode = pars_action['MODE']
 
     # Add event
     p1.mousePressEvent = mouseClickEvent
@@ -355,8 +358,8 @@ if __name__ == "__main__":
     pars_action.param('REMOVE').sigActivated.connect(remove)
     pars_action.param('SHOW ALL').sigActivated.connect(show_all)
     pars_action.param('CLEAR').sigActivated.connect(clear)
-    pars_action.param('LOAD DATA').sigActivated.connect(load)
-    pars_action.param('LOAD ROIS').sigActivated.connect(load_rois)
+    pars_action.param('LOAD DATA').sigActivated.connect(lambda *_: load())
+    pars_action.param('LOAD ROIS').sigActivated.connect(lambda *_: load_rois())
     pars_action.param('SAVE').sigActivated.connect(save)
     pars_action.sigTreeStateChanged.connect(change)    
     shortcut_down = QShortcut(QtGui.QKeySequence("down"), w)
@@ -372,9 +375,33 @@ if __name__ == "__main__":
     all_ROIs = {}
     pts = []
     pen = pg.mkPen(color=(255, 255, 0), width=4)#, style=Qt.DashDotLine)
+    if fpath:
+        load(fpath)
+    if rpath:
+        load(rpath)
 
     ## Display the widget as a new window
     w.show()
 
     ## Start the Qt event loop
     app.exec()
+
+def _ensureIsPath(s:str)->Path:
+    if not (pth:=Path(s)).is_file(): raise ArgumentTypeError(f"{s!r} is not a file.")
+    if not (ext:=pth.suffix) in (valid:=(".tif", ".tiff", ".h5", ".hdf5")):
+        raise ArgumentTypeError(f"File format {ext!r} is not handled ({s!r}). Format must be in {valid!r}")
+    return pth
+
+def _getParser() -> Namespace:
+    parser = ArgumentParser(prog="VolPy GUI",
+    description = "VolPy GUI interface is used to correct outputs of Mask R-CNN or annotate new datasets.\
+    VolPy GUI uses summary images and ROIs as the input. It outputs binary masks for the trace denoising\
+    and spike extraction step of VolPy." )
+    parser.add_argument("--fpath", "-f", default=None, type=_ensureIsPath, nargs='?', help="relative path to a valid summary TIFF or HDF5 file")
+    parser.add_argument("--rpath", "-r", default=None, type=_ensureIsPath, nargs='?', help="relative path to a valid ROI TIFF or HDF5 file")
+    namespace = parser.parse_args()
+    return namespace
+
+if __name__ == "__main__":    
+    args = _getParser()
+    start_gui(fpath=args.fpath, rpath=args.rpath)

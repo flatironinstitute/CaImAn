@@ -1595,6 +1595,7 @@ class Estimates(object):
                 io.write(nwbfile)
 
         time.sleep(4)  # ensure the file is fully closed before opening again in append mode
+                       # FIXME this is either unnecessary or can be done in a more performant way
         logger.info('Saving the results in the NWB file...')
 
         with NWBHDF5IO(filename, 'r+') as io:
@@ -1602,8 +1603,8 @@ class Estimates(object):
             # Add processing results
 
             # Create the module as 'ophys' unless it is taken and append 'ophysX' instead
-            ophysmodules = [s[5:] for s in list(nwbfile.modules) if s.startswith('ophys')]
-            if any('' in s for s in ophysmodules):
+            ophysmodules = [s[5:] for s in nwbfile.processing if s.startswith('ophys')]
+            if '' in ophysmodules:
                 if any([s for s in ophysmodules if s.isdigit()]):
                     nummodules = max([int(s) for s in ophysmodules if s.isdigit()])+1
                     print('ophys module previously created, writing to ophys'+str(nummodules)+' instead')
@@ -1619,7 +1620,7 @@ class Estimates(object):
             img_seg = ImageSegmentation()
             mod.add(img_seg)
             fl = Fluorescence()
-            mod.add_data_interface(fl)
+            mod.add(fl)
 #            mot_crct = MotionCorrection()
 #            mod.add_data_interface(mot_crct)
 

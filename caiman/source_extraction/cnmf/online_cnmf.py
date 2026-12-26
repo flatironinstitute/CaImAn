@@ -56,7 +56,7 @@ from caiman.utils.utils import save_dict_to_hdf5, load_dict_from_hdf5, parmap, h
 
 try:
     cv2.setNumThreads(0)
-except():
+except:
     pass
 
 os.environ["KERAS_BACKEND"] = "torch"
