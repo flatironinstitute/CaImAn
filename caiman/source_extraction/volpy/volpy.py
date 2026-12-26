@@ -114,21 +114,37 @@ class VOLPY(object):
         else:
             self.params = params
 
+        self.n_processes = n_processes
         self.estimates = {}
 
     def fit(self, n_processes=None, dview=None):
         """Run the volspike function to detect spikes and save the result
         into self.estimates
+
+        Args:
+            n_processes: int
+                number of cells processed in one batch; if None, the value given to the constructor is used
+
+            dview: Direct View object
+                for parallelization purposes; if None, the cells are processed one after another in this process
         """
+        if n_processes is None:
+            n_processes = self.n_processes
+        if n_processes is None or n_processes < 1:
+            raise ValueError(f'n_processes must be a positive integer, got {n_processes}')
+
         results = []
         fnames = self.params.data['fnames']
         fr = self.params.data['fr']
 
-        if self.params.volspike['method'] == 'spikepursuit':
+        method = self.params.volspike['method']
+        if method == 'spikepursuit':
             volspike = spikepursuit.volspike
-        elif self.params.volspike['method'] == 'atm':
-            volspike = atm.volspike    
-   
+        elif method == 'atm':
+            volspike = atm.volspike
+        else:
+            raise ValueError(f"Unknown method '{method}': it must be 'spikepursuit' or 'atm'")
+
         N = len(self.params.data['index'])
         times = int(np.ceil(N/n_processes))
         for j in range(times):
