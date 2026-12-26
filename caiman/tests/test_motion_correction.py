@@ -5,7 +5,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter
 from skimage.data import lfw_subset
 import caiman as cm
-from caiman.motion_correction import apply_shifts_dft, MotionCorrect, motion_correct_iteration, motion_correct_iteration_fast, register_translation, register_translation_3d, tile_and_correct, tile_and_correct_3d
+from caiman.motion_correction import _dft2, apply_shifts_dft, compute_template_freqs, MotionCorrect, motion_correct_iteration, motion_correct_iteration_fast, register_translation, register_translation_3d, tile_and_correct, tile_and_correct_3d
 
 
 def gen_frame_n_templ(true_shifts=np.array([2, 4])):
@@ -43,6 +43,52 @@ def test_register_n_apply():
 
 def test_register_n_apply_3d():
     _test_register_n_apply(3)
+
+
+def test_dft2_matches_numpy():
+    # _dft2 reinterprets OpenCV's two-channel output as complex; check it against numpy's FFT
+    rng = np.random.default_rng(0)
+    for dtype in (np.float32, np.float64):
+        img = rng.random((24, 31)).astype(dtype)
+        freq = _dft2(img)
+        assert freq.dtype == np.complex128
+        assert freq.shape == img.shape
+        npt.assert_allclose(freq, np.fft.fft2(img.astype(np.float64)) / img.size, atol=1e-6)
+
+
+def test_register_translation_precomputed_target():
+    # passing the DFT of the target must give exactly the same result as computing it inside
+    true_shifts = np.array([2, 4])
+    frame, templ, _ = gen_frame_n_templ(true_shifts)
+    frame, templ = frame.astype(np.float64), templ.astype(np.float64)
+    for upsample_factor in (1, 10):
+        shifts, src_freq, phasediff = register_translation(frame, templ, upsample_factor=upsample_factor)
+        shifts2, src_freq2, phasediff2 = register_translation(frame, templ, upsample_factor=upsample_factor,
+                                                              target_freq=_dft2(templ))
+        npt.assert_array_equal(shifts, shifts2)
+        npt.assert_array_equal(src_freq, src_freq2)
+        assert phasediff == phasediff2
+        npt.assert_allclose(shifts, true_shifts, atol=.5)
+
+
+def test_tile_and_correct_template_freqs():
+    # tile_and_correct must return the same frame and shifts when given precomputed template DFTs
+    rng = np.random.default_rng(0)
+    templ = gaussian_filter(rng.random((96, 80)), 2).astype(np.float32) * 100
+    frame = np.roll(templ, (2, -1), (0, 1)) + rng.normal(0, .01, templ.shape).astype(np.float32)
+    add_to_movie = 5
+    for kwargs in (dict(strides=None, overlaps=None, max_deviation_rigid=0),
+                   dict(strides=(32, 32), overlaps=(16, 16), max_deviation_rigid=3),
+                   dict(strides=(32, 32), overlaps=(16, 16), max_deviation_rigid=3, gSig_filt=(3, 3))):
+        kwargs.update(max_shifts=(6, 6), add_to_movie=add_to_movie, shifts_opencv=True)
+        template_freqs = compute_template_freqs(templ, kwargs['strides'], kwargs['overlaps'],
+                                                add_to_movie=add_to_movie,
+                                                max_deviation_rigid=kwargs['max_deviation_rigid'])
+        assert (template_freqs[1] is None) == (kwargs['max_deviation_rigid'] == 0)
+        out = tile_and_correct(frame, templ, **kwargs)
+        out_freqs = tile_and_correct(frame, templ, template_freqs=template_freqs, **kwargs)
+        npt.assert_array_equal(out[0], out_freqs[0])
+        npt.assert_array_equal(np.ravel(out[1]), np.ravel(out_freqs[1]))
 
 
 def _test_tile_and_correct(D):
