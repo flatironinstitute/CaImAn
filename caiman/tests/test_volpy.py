@@ -614,20 +614,27 @@ def test_reconstructed_movie(voltron_like_movie, voltron_estimates):
     # reconstructed_movie() clips the weights it is given in place, so pass a copy
     estimates = dict(voltron_estimates, weights=voltron_estimates['weights'].copy())
 
-    movie = reconstructed_movie(estimates, fnames=fname, idx=[0, 1], scope=(0, 300), flip_signal=True)
+    kwargs = dict(fnames=fname, idx=[0, 1], scope=(0, 300), flip_signal=True)
+    movie = reconstructed_movie(estimates, **kwargs)
 
     # the input, baseline-subtracted and reconstructed movies side by side, each scaled to [0, 1]
     assert movie.shape == (300, d1, 3 * d2)
     assert np.isfinite(movie).all()
     assert movie.min() == 0
     assert movie.max() == 1
+    npt.assert_array_equal(reconstructed_movie(estimates, black_on_zero_range=True, **kwargs), movie)
 
 
 def test_reconstructed_movie_without_spikes(voltron_like_movie):
     from caiman.source_extraction.volpy.utils import reconstructed_movie
     fname, (frames, _, d2), rois, _, _ = voltron_like_movie
     estimates = {'weights': rois[:1].astype(float), 't_rec': np.zeros((1, frames))}
+    kwargs = dict(fnames=fname, idx=[0], scope=(0, 300), flip_signal=True)
 
-    movie = reconstructed_movie(estimates, fnames=fname, idx=[0], scope=(0, 300), flip_signal=True)
+    with np.errstate(invalid='ignore'):
+        default = reconstructed_movie(estimates, **kwargs)
+    assert np.isnan(default[:, :, 2 * d2:]).all()
 
+    movie = reconstructed_movie(estimates, black_on_zero_range=True, **kwargs)
     npt.assert_array_equal(movie[:, :, 2 * d2:], 0)
+    npt.assert_array_equal(movie[:, :, :2 * d2], default[:, :, :2 * d2])

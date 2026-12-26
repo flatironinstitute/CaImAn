@@ -175,7 +175,7 @@ def mrcnn_inference_pytorch(img, size_range, weights_path, display_result=True):
 
     return ROIs
 
-def reconstructed_movie(estimates, fnames, idx, scope, flip_signal):
+def reconstructed_movie(estimates, fnames, idx, scope, flip_signal, black_on_zero_range=False):
     """ Create reconstructed movie in VolPy. The movie has three panels: 
     motion corrected movie on the left panel, movie removed from the baseline
     on the mid panel and reconstructed movie on the right panel.
@@ -194,7 +194,12 @@ def reconstructed_movie(estimates, fnames, idx, scope, flip_signal):
             
         flip_signal: boolean
             if True the signal will be flipped (for voltron) 
-    
+
+        black_on_zero_range: boolean, optional
+            If True, show a black right-hand panel when all reconstructed pixels
+            have the same value across the selected frames. By default, normalization
+            produces NaNs in that panel. The other two panels are unaffected.
+
     Return:
         mv_all: 3-D array
             motion corrected movie, movie removed from baseline, reconstructed movie
@@ -218,9 +223,9 @@ def reconstructed_movie(estimates, fnames, idx, scope, flip_signal):
     mv_rec = np.dot(A, C).reshape((dims[0],dims[1],scope[1]-scope[0])).transpose((2,0,1))    
     mv_rec = cm.movie(mv_rec,fr=400)
     mv_rec = mv_rec - mv_rec.min()
-    # A window without spikes has no intensity range to normalize.
     peak = mv_rec.max()
-    if peak > 0:
+    # Preserve NaNs by default for callers that use them to flag a zero range.
+    if peak != 0 or not black_on_zero_range:
         mv_rec = mv_rec / peak
     mv_all = cm.concatenate((mv,mv_bl,mv_rec),axis=2)    
     return mv_all
