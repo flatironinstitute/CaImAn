@@ -295,7 +295,7 @@ class timeseries(np.ndarray):
                 dset.attrs["fr"] = self.fr
                 dset.attrs["start_time"] = self.start_time
                 try:
-                    dset.attrs["file_name"] = [a.encode('utf8') for a in self.file_name]
+                    dset.attrs["file_name"] = [a.encode('utf8') for a in self.file_name if a is not None]
                 except:
                     logger.warning('No file saved')
                 if self.meta_data[0] is not None:
