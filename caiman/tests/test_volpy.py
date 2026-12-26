@@ -239,6 +239,45 @@ def test_volparams_change_params(caplog):
     assert 'No parameter not_a_parameter found!' in caplog.text
 
 
+def test_volparams_change_params_to_array_of_another_shape(caplog):
+    """The old and new value cannot be compared element by element when their shapes differ,
+    which used to raise a ValueError instead of setting the new value."""
+    opts = volparams(weights=np.ones((2, 4, 4)))
+
+    with caplog.at_level(logging.WARNING):
+        opts.change_params({'sigmas': np.array([1, 2]), 'weights': np.ones((3, 4, 4))})
+
+    npt.assert_array_equal(opts.volspike['sigmas'], [1, 2])
+    assert opts.data['weights'].shape == (3, 4, 4)
+    assert 'Changing key sigmas in group volspike' in caplog.text
+    assert 'Changing key weights in group data' in caplog.text
+
+    # setting an array to an equal one is not reported as a change
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        opts.change_params({'sigmas': np.array([1, 2])})
+    assert 'Changing key' not in caplog.text
+
+
+def test_volparams_set_if_not_exists():
+    opts = volparams()
+
+    opts.set('volspike', {'new_key': 5})
+    assert 'new_key' not in opts.volspike
+
+    opts.set('volspike', {'new_key': 5}, set_if_not_exists=True)
+    assert opts.get('volspike', 'new_key') == 5
+
+
+def test_volparams_unknown_group_names_volparams():
+    opts = volparams()
+    for call in (lambda: opts.set('not_a_group', {'fr': 400}),
+                 lambda: opts.get('not_a_group', 'fr'),
+                 lambda: opts.get_group('not_a_group')):
+        with pytest.raises(KeyError, match='No group in volparams named not_a_group'):
+            call()
+
+
 @pytest.fixture(scope="module")
 def noisy_trace():
     """Unit-variance noise with 39 well separated, three-sample positive spikes."""
@@ -462,6 +501,34 @@ def test_volpy_fit_reuses_weights(voltron_like_movie, voltron_estimates):
     for cell in cells:
         npt.assert_array_equal(vpy.estimates['rawROI'][cell]['weights'], weights[cell])
         recall, precision = match_spikes(spike_frames[cell], vpy.estimates['spikes'][cell])
+        assert recall > 0.8, (cell, recall, precision)
+        assert precision > 0.8, (cell, recall, precision)
+
+
+def test_volpy_fit_after_change_params(voltron_like_movie):
+    """Arrays replaced through change_params() by ones of another shape reach volspike(): the run
+    matches one whose parameters were passed to volparams() directly."""
+    _, _, rois, spike_frames, _ = voltron_like_movie
+    cells = [0, 1]
+    sigmas = np.array([1, 2])
+
+    opts = voltron_opts(voltron_like_movie)  # three ROIs and the default, three-element sigmas
+    opts.change_params({'index': cells, 'ROIs': rois[cells], 'sigmas': sigmas})
+    assert opts.data['ROIs'].shape == rois[cells].shape
+    npt.assert_array_equal(opts.volspike['sigmas'], sigmas)
+    changed = VOLPY(n_processes=1, dview=None, params=opts).fit(n_processes=1, dview=None).estimates
+
+    direct_opts = voltron_opts(voltron_like_movie, index=cells, sigmas=sigmas)
+    direct_opts.data['ROIs'] = rois[cells]
+    direct = VOLPY(n_processes=1, dview=None, params=direct_opts).fit(n_processes=1, dview=None).estimates
+
+    npt.assert_array_equal(changed['cell_n'], cells)
+    npt.assert_array_equal(changed['context_coord'], direct['context_coord'])
+    for cell in cells:
+        recall, precision = match_spikes(direct['spikes'][cell], changed['spikes'][cell])
+        assert recall > 0.9, (cell, recall, precision)
+        assert precision > 0.9, (cell, recall, precision)
+        recall, precision = match_spikes(spike_frames[cell], changed['spikes'][cell])
         assert recall > 0.8, (cell, recall, precision)
         assert precision > 0.8, (cell, recall, precision)
 
