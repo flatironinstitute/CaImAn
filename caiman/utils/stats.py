@@ -54,7 +54,7 @@ def mode_robust(inputData, axis=None, dtype=None):
                 i2 = data[2] - data[1]
                 if i1 < i2:
                     return data[:2].mean()
-                elif i2 > i1:
+                elif i2 < i1:
                     return data[1:].mean()
                 else:
                     return data[1]
@@ -95,7 +95,7 @@ def _hsm(data):
         i2 = data[2] - data[1]
         if i1 < i2:
             return data[:2].mean()
-        elif i2 > i1:
+        elif i2 < i1:
             return data[1:].mean()
         else:
             return data[1]
