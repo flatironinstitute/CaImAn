@@ -169,22 +169,6 @@ def constrained_foopsi(fluor, bl=None,  c1=None, g=None,  sn=None, p=None, metho
 
     return c, bl, c1, g, sn, sp, lam
 
-
-def G_inv_mat(x, mode, NT, gs, gd_vec, bas_flag=True, c1_flag=True):
-    """
-    Fast computation of G^{-1}*x and G^{-T}*x
-    """
-    from scipy.signal import lfilter
-    if mode == 1:
-        b = lfilter(np.array([1]), np.concatenate([np.array([1.]), -gs]), x[:NT]
-                    ) + bas_flag * x[NT - 1 + bas_flag] + c1_flag * gd_vec * x[-1]
-    elif mode == 2:
-        b = np.hstack((np.flipud(lfilter(np.array([1]), np.concatenate([np.array(
-            [1.]), -gs]), np.flipud(x))), np.ones(bas_flag) * np.sum(x), np.ones(c1_flag) * np.sum(gd_vec * x)))
-
-    return b
-
-
 def cvxopt_foopsi(fluor, b, c1, g, sn, p, bas_nonneg, verbosity):
     """Solve the deconvolution problem using cvxopt and picos packages
     """
