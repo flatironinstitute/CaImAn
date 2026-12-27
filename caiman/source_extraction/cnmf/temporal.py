@@ -122,13 +122,10 @@ def update_temporal_components(Y, A, b, Cin, fin, bl=None, c1=None, g=None, sn=N
             order of the autoregression model
 
         method: [optional] string
-            solution method for constrained foopsi. Choices are
-                'cvx':      using cvxopt and picos (slow especially without the MOSEK solver)
-                'cvxpy':    using cvxopt and cvxpy with the ECOS solver (faster, default)
+            solution method for constrained foopsi. Only 'oasis' is supported in current code
 
         solvers: list string
-                primary and secondary (if problem unfeasible for approx solution)
-                 solvers to be used with cvxpy, default is ['ECOS','SCS']
+            Deprecated and ignored
 
     Note:
         The temporal components are updated in parallel by default by forming of sequence of vertex covers.
@@ -290,13 +287,10 @@ def update_iteration(parrllcomp, len_parrllcomp, nb, C, S, bl, nr,
             order of the autoregression model
 
         method: [optional] string
-            solution method for constrained foopsi. Choices are
-                'cvx':      using cvxopt and picos (slow especially without the MOSEK solver)
-                'cvxpy':    using cvxopt and cvxpy with the ECOS solver (faster, default)
+            solution method for constrained foopsi. Only 'oasis' is supported in current code.
 
         solvers: list string
-            primary and secondary (if problem unfeasible for approx solution)
-            solvers to be used with cvxpy, default is ['ECOS','SCS']
+            Deprecated and ignored.
 
     Note:
         The temporal components are updated in parallel by default by forming of sequence of vertex covers.

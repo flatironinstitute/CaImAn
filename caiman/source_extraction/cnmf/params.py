@@ -781,9 +781,6 @@ class CNMFParams(object):
             # number of autocovariance lags to be considered for time constant estimation
             'lags': 5,
             'optimize_g': False,         # flag for optimizing time constants
-            # method for solving the constrained deconvolution problem ('oasis','cvx' or 'cvxpy')
-            # if method cvxpy, primary and secondary (if problem unfeasible for approx
-            # solution) solvers to be used with cvxpy, can be 'ECOS','SCS' or 'CVXOPT'
             'method_deconvolution': method_deconvolution,  # Deprecated and ignored
             'nb': gnb,                   # number of background components
             'noise_method': 'mean',     # averaging method ('mean','median','logmexp')
