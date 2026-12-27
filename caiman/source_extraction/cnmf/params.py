@@ -26,7 +26,7 @@ class CNMFParams(object):
                  check_nan=True, n_pixels_per_process=None,
                  k=30, alpha_snmf=0.5, center_psf=False, gSig=[5, 5], gSiz=None,
                  init_iter=2, method_init='greedy_roi', min_corr=.85,
-                 min_pnr=20, gnb=1, normalize_init=True, options_local_NMF=None,
+                 min_pnr=20, gnb=1, normalize_init=True,
                  ring_size_factor=1.5, rolling_length=100, rolling_sum=True,
                  ssub=2, ssub_B=2, tsub=2,
                  num_blocks_per_run_spat=20,
@@ -238,7 +238,7 @@ class CNMFParams(object):
             max_iter_snmf : int, default: 500
                 maximum number of iterations for sparse NMF initialization
 
-            method_init: 'greedy_roi'|'corr_pnr'|'sparse_NMF'|'local_NMF' default: 'greedy_roi'
+            method_init: 'greedy_roi'|'corr_pnr'|'sparse_NMF' default: 'greedy_roi'
                 initialization method. use 'corr_pnr' for 1p processing and 'sparse_NMF' for dendritic processing.
 
             min_corr: float, default: 0.85
@@ -255,9 +255,6 @@ class CNMFParams(object):
 
             normalize_init: bool, default: True
                 whether to equalize the movies during initialization
-
-            options_local_NMF: dict
-                dictionary with parameters to pass to local_NMF initializer
 
             perc_baseline_snmf: float, default: 20
                 percentile to be removed from the data in sparse_NMF prior to decomposition
@@ -732,15 +729,13 @@ class CNMFParams(object):
             'snmf_l1_ratio': 0.0,     # L1 ratio, used by sparse nmf mode only
             'maxIter': 5,             # number of HALS iterations
             'max_iter_snmf': 500,
-            'method_init': method_init,    # can be greedy_roi, corr_pnr sparse_nmf, local_NMF
+            'method_init': method_init,    # can be greedy_roi, corr_pnr sparse_nmf
             'min_corr': min_corr,
             'min_pnr': min_pnr,
             'nIter': 5,               # number of refinement iterations
             'nb': gnb,                # number of global background components
             # whether to pixelwise equalize the movies during initialization
             'normalize_init': normalize_init,
-            # dictionary with parameters to pass to local_NMF initializer
-            'options_local_NMF': options_local_NMF,
             'perc_baseline_snmf': 20,
             'ring_size_factor': ring_size_factor,
             'rolling_length': rolling_length,
