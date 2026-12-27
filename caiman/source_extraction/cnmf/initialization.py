@@ -16,7 +16,7 @@ import numpy as np
 import scipy
 import scipy.sparse as spr
 from skimage.morphology import disk
-from sklearn.decomposition import NMF, FastICA
+from sklearn.decomposition import NMF
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.utils.extmath import randomized_svd, squared_norm, randomized_range_finder
 import sys
@@ -211,7 +211,7 @@ def initialize_components(Y, K=30, gSig=[5, 5], gSiz=None, ssub=1, tsub=1, nIter
         img: optional [np 2d array]
             Image with which to normalize. If not present use the mean + offset
 
-        method_init: {'greedy_roi', 'corr_pnr', 'sparse_nmf', 'graph_nmf', 'pca_ica'}
+        method_init: {'greedy_roi', 'corr_pnr', 'sparse_nmf', 'graph_nmf'}
             Initialization method (default: 'greedy_roi')
 
         max_iter_snmf: int
@@ -363,12 +363,6 @@ def initialize_components(Y, K=30, gSig=[5, 5], gSiz=None, ssub=1, tsub=1, nIter
             SC_sigma=SC_sigma, SC_use_NN=SC_use_NN, SC_nnn=SC_nnn,
             SC_normalize=SC_normalize, SC_thr=SC_thr)
 
-    elif method == 'pca_ica': # This code is undertested and may not work
-        logger.warning("The pca_ica initialization method is undertested and may not work. Caveat emptor.")
-        Ain, Cin, _, b_in, f_in = ICA_PCA(
-            Y_ds, nr=K, sigma_smooth=sigma_smooth_snmf, truncate=2, fun='logcosh', tol=1e-10,
-            max_iter=max_iter_snmf, remove_baseline=True, perc_baseline=perc_baseline_snmf, nb=nb)
-
     else:
         raise Exception(f"Unsupported initialization method {method}")
 
@@ -424,76 +418,6 @@ def initialize_components(Y, K=30, gSig=[5, 5], gSiz=None, ssub=1, tsub=1, nIter
         return scipy.sparse.csc_matrix(Ain), Cin, b_in, f_in, center, extra_1p
     else:
         return scipy.sparse.csc_matrix(Ain), Cin, b_in, f_in, center
-
-def ICA_PCA(Y_ds, nr, sigma_smooth=(.5, .5, .5), truncate=2, fun='logcosh',
-            max_iter=1000, tol=1e-10, remove_baseline=True, perc_baseline=20, nb=1):
-    """ Initialization using ICA and PCA. DOES NOT WORK WELL WORK IN PROGRESS"
-
-    Args:
-        Y_ds
-        nr
-        sigma_smooth
-        truncate
-        fun
-        max_iter
-        tol
-        remove_baseline
-        perc_baseline
-        nb
-    """
-
-    # Does this work well enough to leave it in the codebase? Unclear if this
-    # works
-    print("not a function to use in the moment ICA PCA \n")
-    m = scipy.ndimage.gaussian_filter(np.transpose(
-        Y_ds, [2, 0, 1]), sigma=sigma_smooth, mode='nearest', truncate=truncate)
-    if remove_baseline:
-        bl = np.percentile(m, np.float64(perc_baseline), axis=0)  # use double for pct as in numpy 1.x
-        m1 = np.maximum(0, m - bl)
-    else:
-        bl = np.zeros(m.shape[1:])
-        m1 = m
-    pca_comp = nr
-
-    T, d1, d2 = m1.shape
-    d = d1 * d2
-    yr = np.reshape(m1, [T, d], order='F')
-
-    [U, S, V] = scipy.sparse.linalg.svds(yr, pca_comp)
-    S = np.diag(S)
-    whiteningMatrix = np.dot(scipy.linalg.inv(S), U.T)
-    whitesig = np.dot(whiteningMatrix, yr)
-    f_ica = FastICA(whiten=False, fun=fun, max_iter=max_iter, tol=tol)
-    S_ = f_ica.fit_transform(whitesig.T)
-    A_in = f_ica.mixing_
-    A_in = np.dot(A_in, whitesig)
-
-    masks = np.reshape(A_in.T, (d1, d2, pca_comp),
-                       order='F').transpose([2, 0, 1])
-
-    masks = np.array(caiman.base.rois.extractROIsFromPCAICA(masks)[0])
-
-    if masks.size > 0:
-
-        C_in = caiman.base.movies.movie(
-            m1).extract_traces_from_masks(np.array(masks)).T
-        A_in = np.reshape(masks, [-1, d1 * d2], order='F').T
-
-    else:
-
-        A_in = np.zeros([d1 * d2, pca_comp])
-        C_in = np.zeros([pca_comp, T])
-
-    m1 = yr.T - A_in.dot(C_in) + np.maximum(0, bl.flatten())[:, np.newaxis]
-
-    model = NMF(n_components=nb, init='random', random_state=0)
-
-    b_in = model.fit_transform(np.maximum(m1, np.float64(0))).astype(np.float32)
-    f_in = model.components_.astype(np.float32)
-
-    center = caiman.base.rois.com(A_in, d1, d2)
-
-    return A_in, C_in, center, b_in, f_in
 
 def sparseNMF(Y_ds, nr, max_iter_snmf=200, alpha=0.5, sigma_smooth=(.5, .5, .5),
               remove_baseline=True, perc_baseline=20, nb=1, truncate=2, l1_ratio=0.0):
