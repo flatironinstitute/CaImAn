@@ -120,7 +120,6 @@ CNMF
 .. automethod:: CNMF.update_spatial
 .. automethod:: CNMF.update_temporal
 .. automethod:: CNMF.compute_residuals
-.. automethod:: CNMF.remove_components
 .. automethod:: CNMF.merge_comps
 .. automethod:: CNMF.initialize
 .. automethod:: CNMF.preprocess
