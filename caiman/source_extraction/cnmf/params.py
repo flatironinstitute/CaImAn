@@ -357,9 +357,9 @@ class CNMFParams(object):
             optimize_g: bool, default: False
                 flag for optimizing time constants
 
-            method_deconvolution: 'oasis'|'cvxpy'|'oasis', default: 'oasis'
-                method for solving the constrained deconvolution problem ('oasis','cvx' or 'cvxpy')
-                if method cvxpy, primary and secondary (if problem unfeasible for approx solution)
+            method_deconvolution: 'oasis'
+                method for solving the constrained deconvolution problem ('oasis')
+                Currently no other methods are implemented or valid parameters
 
             nb: int, default: 1
                 number of global background components. Do not set this directly; modify it in init.
@@ -378,9 +378,6 @@ class CNMFParams(object):
 
             s_min: float or None, default: None
                 Minimum spike threshold amplitude (computed in the code if used).
-
-            solvers: 'ECOS'|'SCS', default: ['ECOS', 'SCS']
-                 solvers to be used with cvxpy, can be 'ECOS','SCS' or 'CVXOPT'
 
             verbosity: bool, default: False
                 whether to be verbose
@@ -787,14 +784,13 @@ class CNMFParams(object):
             # method for solving the constrained deconvolution problem ('oasis','cvx' or 'cvxpy')
             # if method cvxpy, primary and secondary (if problem unfeasible for approx
             # solution) solvers to be used with cvxpy, can be 'ECOS','SCS' or 'CVXOPT'
-            'method_deconvolution': method_deconvolution,  # 'cvxpy', # 'oasis'
+            'method_deconvolution': method_deconvolution,  # Deprecated and ignored
             'nb': gnb,                   # number of background components
             'noise_method': 'mean',     # averaging method ('mean','median','logmexp')
             'noise_range': [.25, .5],   # range of normalized frequencies over which to average
             'num_blocks_per_run_temp': num_blocks_per_run_temp, # number of process to parallelize residual computation ** DECREASE IF MEMORY ISSUES
             'p': p,                     # order of AR indicator dynamics
             's_min': s_min,             # minimum spike threshold
-            'solvers': ['ECOS', 'SCS'],
             'verbosity': False,
         }
 

@@ -8,7 +8,6 @@ from math import log, sqrt, exp
 import numpy as np
 import scipy.signal
 import scipy.linalg
-import sys
 from warnings import warn
 
 from caiman.source_extraction import cnmf
@@ -44,9 +43,6 @@ def constrained_foopsi(fluor, bl=None,  c1=None, g=None,  sn=None, p=None, metho
         p: int
             order of the autoregression model
 
-        method_deconvolution: [optional] string
-            solution method for basis projection pursuit 'cvx' or 'cvxpy' or 'oasis'
-
         bas_nonneg: bool
             baseline strictly non-negative
 
@@ -64,10 +60,6 @@ def constrained_foopsi(fluor, bl=None,  c1=None, g=None,  sn=None, p=None, metho
 
         verbosity: bool
              display optimization details
-
-        solvers: list string
-            primary and secondary (if problem unfeasible for approx solution) solvers
-            to be used with cvxpy, default is ['ECOS','SCS']
 
         optimize_g : [optional] int, only applies to method 'oasis'
             Number of large, isolated events to consider for optimizing g.
@@ -118,15 +110,7 @@ def constrained_foopsi(fluor, bl=None,  c1=None, g=None,  sn=None, p=None, metho
         sp = c.copy()
 
     else:  # choose a source extraction method
-        if method_deconvolution == 'cvx':
-            c, bl, c1, g, sn, sp = cvxopt_foopsi(
-                fluor, b=bl, c1=c1, g=g, sn=sn, p=p, bas_nonneg=bas_nonneg, verbosity=verbosity)
-
-        elif method_deconvolution == 'cvxpy':
-            c, bl, c1, g, sn, sp = cvxpy_foopsi(
-                fluor, g, sn, b=bl, c1=c1, bas_nonneg=bas_nonneg, solvers=solvers)
-
-        elif method_deconvolution == 'oasis':
+        if method_deconvolution == 'oasis':
             from caiman.source_extraction.cnmf.oasis import constrained_oasisAR1
             penalty = 1 if s_min is None else 0
             if p == 1:
@@ -168,261 +152,6 @@ def constrained_foopsi(fluor, bl=None,  c1=None, g=None,  sn=None, p=None, metho
             raise Exception('Undefined Deconvolution Method')
 
     return c, bl, c1, g, sn, sp, lam
-
-def cvxopt_foopsi(fluor, b, c1, g, sn, p, bas_nonneg, verbosity):
-    """Solve the deconvolution problem using cvxopt and picos packages
-    """
-    try:
-        from cvxopt import matrix, spmatrix, spdiag, solvers
-        import picos
-    except ImportError:
-        raise ImportError(
-            'Constrained Foopsi requires cvxopt and picos packages.')
-
-    T = len(fluor)
-
-    # construct deconvolution matrix  (sp = G*c)
-    G = spmatrix(1., list(range(T)), list(range(T)), (T, T))
-
-    for i in range(p):
-        G = G + spmatrix(-g[i], np.arange(i + 1, T),
-                         np.arange(T - i - 1), (T, T))
-
-    gr = np.roots(np.concatenate([np.array([1]), -g.flatten()]))
-    gd_vec = np.max(gr)**np.arange(T)  # decay vector for initial fluorescence
-    gen_vec = G * matrix(np.ones(fluor.size))
-
-    # Initialize variables in our problem
-    prob = picos.Problem()
-
-    # Define variables
-    calcium_fit = prob.add_variable('calcium_fit', fluor.size)
-    cnt = 0
-    if b is None:
-        flag_b = True
-        cnt += 1
-        b = prob.add_variable('b', 1)
-        if bas_nonneg:
-            b_lb = 0
-        else:
-            b_lb = np.min(fluor)
-
-        prob.add_constraint(b >= b_lb)
-    else:
-        flag_b = False
-
-    if c1 is None:
-        flag_c1 = True
-        cnt += 1
-        c1 = prob.add_variable('c1', 1)
-        prob.add_constraint(c1 >= 0)
-    else:
-        flag_c1 = False
-
-    # Add constraints
-    prob.add_constraint(G * calcium_fit >= 0)
-    res = abs(matrix(fluor.astype(float)) - calcium_fit - b *
-              matrix(np.ones(fluor.size)) - matrix(gd_vec) * c1)
-    prob.add_constraint(res < sn * np.sqrt(fluor.size))
-    prob.set_objective('min', calcium_fit.T * gen_vec)
-
-    # solve problem
-    try:
-        prob.solve(solver='mosek', verbose=verbosity)
-
-    except ImportError:
-        warn('MOSEK is not installed. Spike inference may be VERY slow!')
-        prob.solver_selection()
-        prob.solve(verbose=verbosity)
-
-    # if problem in infeasible due to low noise value then project onto the
-    # cone of linear constraints with cvxopt
-    if prob.status == 'prim_infeas_cer' or prob.status == 'dual_infeas_cer' or prob.status == 'primal infeasible':
-        warn('Original problem infeasible. Adjusting noise level and re-solving')
-        # setup quadratic problem with cvxopt
-        solvers.options['show_progress'] = verbosity
-        ind_rows = list(range(T))
-        ind_cols = list(range(T))
-        vals = np.ones(T)
-        if flag_b:
-            ind_rows = ind_rows + list(range(T))
-            ind_cols = ind_cols + [T] * T
-            vals = np.concatenate((vals, np.ones(T)))
-        if flag_c1:
-            ind_rows = ind_rows + list(range(T))
-            ind_cols = ind_cols + [T + cnt - 1] * T
-            vals = np.concatenate((vals, np.squeeze(gd_vec)))
-        P = spmatrix(vals, ind_rows, ind_cols, (T, T + cnt))
-        H = P.T * P
-        Py = P.T * matrix(fluor.astype(float))
-        sol = solvers.qp(
-            H, -Py, spdiag([-G, -spmatrix(1., list(range(cnt)), list(range(cnt)))]), matrix(0., (T + cnt, 1)))
-        xx = sol['x']
-        c = np.array(xx[:T])
-        sp = np.array(G * matrix(c))
-        c = np.squeeze(c)
-        if flag_b:
-            b = np.array(xx[T + 1]) + b_lb
-        if flag_c1:
-            c1 = np.array(xx[-1])
-        sn = np.linalg.norm(fluor - c - c1 * gd_vec - b) / np.sqrt(T)
-    else:  # readout picos solution
-        c = np.squeeze(calcium_fit.value)
-        sp = np.squeeze(np.asarray(G * calcium_fit.value))
-        if flag_b:
-            b = np.squeeze(b.value)
-        if flag_c1:
-            c1 = np.squeeze(c1.value)
-
-    return c, b, c1, g, sn, sp
-
-
-def cvxpy_foopsi(fluor, g, sn, b=None, c1=None, bas_nonneg=True, solvers=None):
-    """Solves the deconvolution problem using the cvxpy package and the ECOS/SCS library.
-
-    Args:
-        fluor: ndarray
-            fluorescence trace
-
-        g: list of doubles
-            parameters of the autoregressive model, cardinality equivalent to p
-
-        sn: double
-            estimated noise level
-
-        b: double
-            baseline level. If None it is estimated.
-
-        c1: double
-            initial value of calcium. If None it is estimated.
-
-        bas_nonneg: boolean
-            should the baseline be estimated
-
-        solvers: tuple of two strings
-            primary and secondary solvers to be used. Can be chosen between ECOS, SCS, CVXOPT
-
-    Returns:
-        c: estimated calcium trace
-
-        b: estimated baseline
-
-        c1: esimtated initial calcium value
-
-        g: estimated parameters of the autoregressive model
-
-        sn: estimated noise level
-
-        sp: estimated spikes
-
-    Raises:
-        ImportError 'cvxpy solver requires installation of cvxpy. Not working in windows at the moment.'
-
-        ValueError 'Problem solved suboptimally or unfeasible'
-    """
-    # todo: check the result and gen_vector vars
-    try:
-        import cvxpy as cvx
-
-    except ImportError: # XXX Is the below still true?
-        raise ImportError(
-            'cvxpy solver requires installation of cvxpy. Not working in windows at the moment.')
-
-    if solvers is None:
-        solvers = ['ECOS', 'SCS']
-
-    T = fluor.size
-
-    # construct deconvolution matrix  (sp = G*c)
-    G = scipy.sparse.dia_matrix((np.ones((1, T)), [0]), (T, T))
-
-    for i, gi in enumerate(g):
-        G = G + \
-            scipy.sparse.dia_matrix((-gi * np.ones((1, T)), [-1 - i]), (T, T))
-
-    gr = np.roots(np.concatenate([np.array([1]), -g.flatten()]))
-    gd_vec = np.max(gr)**np.arange(T)  # decay vector for initial fluorescence
-    gen_vec = G.dot(scipy.sparse.coo_matrix(np.ones((T, 1))))
-
-    c = cvx.Variable(T)  # calcium at each time step
-    constraints = []
-    cnt = 0
-    if b is None:
-        flag_b = True
-        cnt += 1
-        b = cvx.Variable(1)  # baseline value
-        if bas_nonneg:
-            b_lb = 0
-        else:
-            b_lb = np.min(fluor)
-        constraints.append(b >= b_lb)
-    else:
-        flag_b = False
-
-    if c1 is None:
-        flag_c1 = True
-        cnt += 1
-        c1 = cvx.Variable(1)  # baseline value
-        constraints.append(c1 >= 0)
-    else:
-        flag_c1 = False
-
-    thrNoise = sn * np.sqrt(fluor.size)
-
-    try:
-        # minimize number of spikes
-        objective = cvx.Minimize(cvx.norm(G * c, 1))
-        constraints.append(G * c >= 0)
-        constraints.append(
-            cvx.norm(-c + fluor - b - gd_vec * c1, 2) <= thrNoise)  # constraints
-        prob = cvx.Problem(objective, constraints)
-        result = prob.solve(solver=solvers[0])
-
-        if not (prob.status == 'optimal' or prob.status == 'optimal_inaccurate'):
-            raise ValueError('Problem solved suboptimally or unfeasible')
-
-        print(('PROBLEM STATUS:' + prob.status))
-        sys.stdout.flush()
-    except (ValueError, cvx.SolverError):     # if solvers fail to solve the problem
-
-        lam = sn / 500
-        constraints = constraints[:-1]
-        objective = cvx.Minimize(cvx.norm(-c + fluor - b - gd_vec *
-                                          c1, 2) + lam * cvx.norm(G * c, 1))
-        prob = cvx.Problem(objective, constraints)
-
-        try:  # in case scs was not installed properly
-            try:
-                print('TRYING AGAIN ECOS')
-                sys.stdout.flush()
-                result = prob.solve(solver=solvers[0])
-            except:
-                print((solvers[0] + ' DID NOT WORK TRYING ' + solvers[1]))
-                result = prob.solve(solver=solvers[1])
-        except:
-            sys.stderr.write(
-                '***** SCS solver failed, try installing and compiling SCS for much faster performance. '
-                'Otherwise set the solvers in tempora_params to ["ECOS","CVXOPT"]')
-            sys.stderr.flush()
-            raise
-
-        if not (prob.status == 'optimal' or prob.status == 'optimal_inaccurate'):
-            print(('PROBLEM STATUS:' + prob.status))
-            sp = fluor
-            c = fluor
-            b = 0
-            c1 = 0
-            return c, b, c1, g, sn, sp
-
-    sp = np.squeeze(np.asarray(G * c.value))
-    c = np.squeeze(np.asarray(c.value))
-    if flag_b:
-        b = np.squeeze(b.value)
-    if flag_c1:
-        c1 = np.squeeze(c1.value)
-
-    return c, b, c1, g, sn, sp
-
 
 def _nnls(KK, Ky, s=None, mask=None, tol=1e-9, max_iter=None):
     """
