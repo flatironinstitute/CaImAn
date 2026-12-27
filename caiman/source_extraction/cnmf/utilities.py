@@ -471,7 +471,7 @@ def detrend_df_f(A, b, C, f, YrA=None, quantileMin=8, frames_window=500,
             flag for determining quantile automatically
 
         use_fast: bool
-            flag for using approximate fast percentile filtering
+            deprecated and ignored, the exact running percentile is always used
 
         detrend_only: bool (False)
             flag for only subtracting baseline and not normalizing by it.
@@ -483,6 +483,9 @@ def detrend_df_f(A, b, C, f, YrA=None, quantileMin=8, frames_window=500,
             the computed Calcium activity to the derivative of f
     """
     logger = logging.getLogger("caiman")
+
+    if use_fast:
+        logger.warning('The use_fast flag to detrend_df_f() is deprecated, has no effect and may be removed in the future')
 
     if C is None:
         logger.warning("There are no components for DF/F extraction!")
@@ -528,20 +531,12 @@ def detrend_df_f(A, b, C, f, YrA=None, quantileMin=8, frames_window=500,
             else:
                 F_df = F - Fd[:, None]
         else:
-            if use_fast:
-                Fd = np.stack([fast_prct_filt(f, level=prctileMin,
-                                              frames_window=frames_window) for
-                               f, prctileMin in zip(F, data_prct)])
-                Df = np.stack([fast_prct_filt(f, level=prctileMin,
-                                              frames_window=frames_window) for
-                               f, prctileMin in zip(B, data_prct)])
-            else:
-                Fd = np.stack([ndi.percentile_filter(
-                    f, prctileMin, (frames_window)) for f, prctileMin in
-                    zip(F, data_prct)])
-                Df = np.stack([ndi.percentile_filter(
-                    f, prctileMin, (frames_window)) for f, prctileMin in
-                    zip(B, data_prct)])
+            Fd = np.stack([ndi.percentile_filter(
+                f, prctileMin, (frames_window)) for f, prctileMin in
+                zip(F, data_prct)])
+            Df = np.stack([ndi.percentile_filter(
+                f, prctileMin, (frames_window)) for f, prctileMin in
+                zip(B, data_prct)])
             if not detrend_only:
                 F_df = (F - Fd) / (Df + Fd)
             else:
@@ -565,38 +560,6 @@ def detrend_df_f(A, b, C, f, YrA=None, quantileMin=8, frames_window=500,
                 F_df = F - Fd
 
     return F_df
-
-def fast_prct_filt(input_data, level=8, frames_window=1000):
-    """
-    Fast approximate percentage filtering
-    """
-
-    data = np.atleast_2d(input_data).copy()
-    T = data.shape[-1]
-    downsampfact = frames_window
-
-    elm_missing = int(np.ceil(T * 1.0 / downsampfact)
-                      * downsampfact - T)
-    padbefore = int(np.floor(elm_missing / 2.))
-    padafter = int(np.ceil(elm_missing / 2.))
-    tr_tmp = np.pad(data.T, ((padbefore, padafter), (0, 0)), mode='reflect')
-    numFramesNew, num_traces = tr_tmp.shape
-    # compute baseline quickly
-
-    tr_BL = np.reshape(tr_tmp, (downsampfact, int(numFramesNew / downsampfact),
-                                num_traces), order='F')
-
-    tr_BL = np.percentile(tr_BL, level, axis=0)
-    tr_BL = ndi.zoom(np.array(tr_BL, dtype=np.float32),
-                               [downsampfact, 1], order=3, mode='nearest',
-                               cval=0.0, prefilter=True)
-
-    if padafter == 0:
-        data -= tr_BL.T
-    else:
-        data -= tr_BL[padbefore:-padafter].T
-
-    return data.squeeze()
 
 def detrend_df_f_auto(A, b, C, f, dims=None, YrA=None, use_annulus = True, 
                       dist1 = 7, dist2 = 5, frames_window=1000, 
@@ -625,12 +588,14 @@ def detrend_df_f_auto(A, b, C, f, dims=None, YrA=None, use_annulus = True,
             number of frames for running quantile
 
         use_fast: bool
-            flag for using fast approximate percentile filtering
+            deprecated and ignored, the exact running percentile is always used
 
     Returns:
         F_df:
             the computed Calcium acitivty to the derivative of f
     """
+    if use_fast:
+        logging.getLogger("caiman").warning('The use_fast flag to detrend_df_f_auto() is deprecated, has no effect and may be removed in the future')
 
     if 'csc_matrix' not in str(type(A)):
         A = scipy.sparse.csc_matrix(A)
@@ -682,20 +647,12 @@ def detrend_df_f_auto(A, b, C, f, dims=None, YrA=None, use_annulus = True,
                        zip(B, data_prct)])
         F_df = (F - Fd[:, None]) / (Df[:, None] + Fd[:, None])
     else:
-        if use_fast:
-            Fd = np.stack([fast_prct_filt(f, level=prctileMin,
-                                          frames_window=frames_window) for
-                           f, prctileMin in zip(F, data_prct)])
-            Df = np.stack([fast_prct_filt(f, level=prctileMin,
-                                          frames_window=frames_window) for
-                           f, prctileMin in zip(B, data_prct)])
-        else:
-            Fd = np.stack([ndi.percentile_filter(
-                f, prctileMin, (frames_window)) for f, prctileMin in
-                zip(F, data_prct)])
-            Df = np.stack([ndi.percentile_filter(
-                f, prctileMin, (frames_window)) for f, prctileMin in
-                zip(B, data_prct)])
+        Fd = np.stack([ndi.percentile_filter(
+            f, prctileMin, (frames_window)) for f, prctileMin in
+            zip(F, data_prct)])
+        Df = np.stack([ndi.percentile_filter(
+            f, prctileMin, (frames_window)) for f, prctileMin in
+            zip(B, data_prct)])
         F_df = (F - Fd) / (Df + Fd)
 
     return F_df

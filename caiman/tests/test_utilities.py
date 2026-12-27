@@ -124,3 +124,21 @@ def test_axcov():
     print(C)
 
     npt.assert_allclose(C, np.concatenate((np.zeros(maxlag), np.array([1]), np.zeros(maxlag))), atol=1)
+
+
+def test_detrend_df_f_use_fast():
+    """use_fast is deprecated and gives the exact running percentile"""
+    np.random.seed(0)
+    T = 1250
+    spikes = np.zeros(T)
+    spikes[100::200] = 50
+    C = 100 + np.arange(T) / 100 + np.convolve(spikes, .9**np.arange(50))[:T]
+    C = np.stack([C, 2 * C[::-1]])
+    YrA = np.random.randn(2, T)
+    A = np.kron(np.eye(2), np.full((4, 1), .5))
+    b = np.full((8, 1), .5)
+    f = 100 + 10 * np.sin(np.arange(T) / 500)[None]
+    for detrend_only in (False, True):
+        exact, fast = [utilities.detrend_df_f(A, b, C, f, YrA, frames_window=250, use_fast=use_fast,
+                                              detrend_only=detrend_only) for use_fast in (False, True)]
+        npt.assert_array_equal(fast, exact)
