@@ -568,10 +568,11 @@ def detrend_df_f(A, b, C, f, YrA=None, quantileMin=8, frames_window=500,
 
 def fast_prct_filt(input_data, level=8, frames_window=1000):
     """
-    Fast approximate percentage filtering
+    Fast approximate percentile filtering. Returns the running percentile
+    (the baseline), in the same shape as the input
     """
 
-    data = np.atleast_2d(input_data).copy()
+    data = np.atleast_2d(input_data)
     T = data.shape[-1]
     downsampfact = frames_window
 
@@ -591,12 +592,7 @@ def fast_prct_filt(input_data, level=8, frames_window=1000):
                                [downsampfact, 1], order=3, mode='nearest',
                                cval=0.0, prefilter=True)
 
-    if padafter == 0:
-        data -= tr_BL.T
-    else:
-        data -= tr_BL[padbefore:-padafter].T
-
-    return data.squeeze()
+    return tr_BL[padbefore:padbefore + T].T.squeeze()
 
 def detrend_df_f_auto(A, b, C, f, dims=None, YrA=None, use_annulus = True, 
                       dist1 = 7, dist2 = 5, frames_window=1000, 
