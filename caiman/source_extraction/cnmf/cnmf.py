@@ -532,27 +532,6 @@ class CNMF(object):
         else:
             raise Exception("File extension not supported for cnmf.save")
 
-    def remove_components(self, ind_rm):
-        """
-        Remove a specified list of components from the CNMF object.
-
-        Args:
-            ind_rm :    list
-                        indices of components to be removed
-        """
-
-        self.provenance.append({'event': 'remove_components', 'time': int(time.time()), 'description': f'Removed named components', 'indices_removed': str(ind_rm)})
-        self.estimates.Ab, self.estimates.Ab_dense, self.estimates.CC, self.estimates.CY, self.M,\
-            self.N, self.estimates.noisyC, self.estimates.OASISinstances, self.estimates.C_on,\
-            expected_comps, self.ind_A,\
-            self.estimates.groups, self.estimates.AtA = remove_components_online(
-                ind_rm, self.params.get('init', 'nb'), self.estimates.Ab,
-                self.params.get('online', 'use_dense'), self.estimates.Ab_dense,
-                self.estimates.AtA, self.estimates.CY, self.estimates.CC, self.M, self.N,
-                self.estimates.noisyC, self.estimates.OASISinstances, self.estimates.C_on,
-                self.params.get('online', 'expected_comps'))
-        self.params.set('online', {'expected_comps': expected_comps})
-
     def compute_residuals(self, Yr) -> None:
         """
         Compute residual trace for each component (variable YrA).
