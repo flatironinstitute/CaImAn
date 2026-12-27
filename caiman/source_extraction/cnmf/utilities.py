@@ -354,7 +354,6 @@ def peak_local_max(image, min_distance=1, threshold_abs=None,
         out[nd_indices] = True
         return out
 
-
 def dict_compare(d1, d2):
     d1_keys = set(d1.keys())
     d2_keys = set(d2.keys())
@@ -364,11 +363,6 @@ def dict_compare(d1, d2):
     modified = {o : (d1[o], d2[o]) for o in intersect_keys if np.any(d1[o] != d2[o])}
     same = set(o for o in intersect_keys if np.all(d1[o] == d2[o]))
     return added, removed, modified, same
-
-
-def computeDFF_traces(Yr, A, C, bl, quantileMin=8, frames_window=200):
-    extract_DF_F(Yr, A, C, bl, quantileMin, frames_window)
-
 
 def extract_DF_F(Yr, A, C, bl, quantileMin=8, frames_window=200, block_size=400, dview=None):
     """ Compute DFF function from cnmf output.

@@ -26,7 +26,7 @@ import caiman
 from caiman.source_extraction.cnmf.deconvolution import constrained_foopsi
 from caiman.source_extraction.cnmf.pre_processing import get_noise_fft, get_noise_welch
 from caiman.source_extraction.cnmf.spatial import circular_constraint, connectivity_constraint
-from caiman.utils.stats import pd_solve, compressive_nmf
+from caiman.utils.stats import pd_solve
 from caiman.utils.utils import parmap
 
 try:
