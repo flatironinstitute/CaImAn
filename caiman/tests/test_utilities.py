@@ -127,7 +127,7 @@ def test_axcov():
 
 
 def test_detrend_df_f_use_fast():
-    """use_fast approximates the exact running percentile"""
+    """use_fast is deprecated and gives the exact running percentile"""
     np.random.seed(0)
     T = 1250
     spikes = np.zeros(T)
@@ -141,4 +141,4 @@ def test_detrend_df_f_use_fast():
     for detrend_only in (False, True):
         exact, fast = [utilities.detrend_df_f(A, b, C, f, YrA, frames_window=250, use_fast=use_fast,
                                               detrend_only=detrend_only) for use_fast in (False, True)]
-        npt.assert_allclose(fast, exact, atol=.05 * exact.max())
+        npt.assert_array_equal(fast, exact)

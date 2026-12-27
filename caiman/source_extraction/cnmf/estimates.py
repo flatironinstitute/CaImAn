@@ -807,7 +807,7 @@ class Estimates(object):
                 trace)
 
             use_fast: bool
-                flag for using approximate fast percentile filtering
+                deprecated and ignored, the exact running percentile is always used
 
             use_residuals: bool
                 flag for using non-deconvolved traces in DF/F calculation
