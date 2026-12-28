@@ -56,7 +56,7 @@ Then you will clone this repo to your windows system, and enter the checkout dir
 
 Next, you will build and activate a mostly-empty conda environment:
 
-    mamba create -n caiman python=3.11 pip vs2019_win-64
+    mamba create -n caiman python=3.12 pip vs2019_win-64
     conda activate caiman
 
 Finally, you will use pip to install Caiman's prerequisites and Caiman itself:

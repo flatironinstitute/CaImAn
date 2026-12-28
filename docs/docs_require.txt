@@ -1,5 +1,4 @@
 cython
-future
 h5py
 holoviews
 ipyparallel
