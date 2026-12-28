@@ -17,6 +17,7 @@ import shutil
 import tempfile
 
 import caiman.mmapping
+import caiman.low_memory
 from caiman.source_extraction import cnmf
 
 
@@ -41,7 +42,31 @@ def interpolate_missing_data(Y):
     logger = logging.getLogger("caiman")
     coor = []
     logger.info('Checking for missing data entries (NaN)')
-    if np.any(np.isnan(Y)):
+    # Low-memory mode: scan in contiguous row blocks instead of letting
+    # np.isnan(Y) materialize a full-size boolean array (d*T bytes; e.g.
+    # 42 GB for a 369664 x 114080 movie). Row blocks are contiguous in the
+    # C-order (d, T) memmap, so the scan stays sequential and the extra
+    # memory is one block.
+    has_nan = False
+    def _is_mm_view(a):
+        x = a
+        for _ in range(8):
+            if x is None:
+                return False
+            if isinstance(x, np.memmap):
+                return True
+            x = getattr(x, "base", None)
+        return False
+    if caiman.low_memory.is_enabled() and _is_mm_view(Y):
+        # size blocks so the transient boolean array stays ~256 MiB
+        block = max(1, (256 << 20) // max(1, Y.shape[1]))
+        for s in range(0, Y.shape[0], block):
+            if np.isnan(np.asarray(Y[s:s + block])).any():
+                has_nan = True
+                break
+    else:
+        has_nan = bool(np.any(np.isnan(Y)))
+    if has_nan:
         logger.info('Interpolating missing data')
         for idx, row in enumerate(Y):
             nans = np.where(np.isnan(row))[0]

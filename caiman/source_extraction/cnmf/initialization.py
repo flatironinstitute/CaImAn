@@ -1178,7 +1178,12 @@ def greedyROI_corr(Y, Y_ds, max_number=None, gSiz=None, gSig=None, center_psf=Tr
     T = Y.shape[-1]
     d1, d2, total_frames = Y_ds.shape
     tsub = int(round(float(T) / total_frames))
-    lm_on = caiman.low_memory.is_enabled()
+    # low-memory disk spill only makes sense when the movie is disk-backed
+    # (a memmap view of the full FOV). In patch mode CNMF.fit runs on a small
+    # in-RAM ndarray per patch (patch.in_memory=True) — spilling that to disk
+    # only adds IO (observed: 40 patch workers x several 1.4GB scratch files
+    # per patch, ~74GB SSD churn per job) with no RAM benefit.
+    lm_on = caiman.low_memory.is_enabled() and _is_memmap_view(Y)
     if lm_on:
         # low-memory mode: B = Y_ds_flat - A@C on disk (identical values)
         B = caiman.low_memory.build_B1_disk(Y_ds, A, C)

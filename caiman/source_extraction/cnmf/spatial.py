@@ -1014,7 +1014,21 @@ def computing_indicator(Y, A_in, b, C, f, nb, method, dims, min_size, max_size, 
                 else:
                     f = NMF(nb, init='nndsvda').fit(np.maximum(Y[not_px, :], np.float64(0))).components_
             else:
-                if Y.shape[-1] < 30000:
+                if caiman.low_memory.is_enabled() and 'memmap' in str(type(Y)):
+                    # low-memory mode: row-blocked mean over the not-pixel
+                    # rows. Avoids both the whole-array fancy copy
+                    # Y[not_px, :] (T < 30000) and the slow Python per-row
+                    # loop (T >= 30000); math is identical (sum / count).
+                    f = np.zeros(Y.shape[-1], np.float64)
+                    _rows = np.flatnonzero(not_px)
+                    # cap the transient block copy at ~256 MiB (rows x T x 4B)
+                    _blk = max(1, (256 << 20) // max(1, Y.shape[-1] * 4))
+                    for _i in range(0, len(_rows), _blk):
+                        _sel = _rows[_i:_i + _blk]
+                        f += np.asarray(Y[_sel, :], dtype=np.float64).sum(axis=0)
+                    f /= len(_rows)
+                    f = f.astype(np.float32)
+                elif Y.shape[-1] < 30000:
                     f = Y[not_px, :].mean(0)
                 else:
                     print('estimating f')
