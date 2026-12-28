@@ -498,14 +498,14 @@ def lowrank_bg_disk(B2d, nb):
     d, T = B2d.shape
 
     def matvec(v):
-        v = np.asarray(v, dtype=np.float32)
+        v = np.asarray(v, dtype=np.float32).ravel()
         out = np.zeros(d, np.float32)
         for s in chunk_slices(T, d_pixels=d):
             out += np.asarray(B2d[:, s]).dot(v[s])
         return out
 
     def rmatvec(v):
-        v = np.asarray(v, dtype=np.float32)
+        v = np.asarray(v, dtype=np.float32).ravel()
         out = np.zeros(T, np.float32)
         for s in chunk_slices(T, d_pixels=d):
             out[s] = np.asarray(B2d[:, s]).T.dot(v)
