@@ -32,6 +32,19 @@ def test_save_hdf5_without_file_name(tmp_path, caplog):
     assert 'No file saved' not in caplog.text
 
 
+def test_load_keeps_metadata(tmp_path):
+    """ The arguments describing the movie should be used for every file format """
+    mov = movies.movie(np.random.default_rng(0).random((6, 4, 5), dtype='float32'))
+    for extension in ('tif', 'hdf5', 'nwb', 'mmap'):
+        fname = mov.save(str(tmp_path / f'movie.{extension}'))
+        loaded = movies.load(fname, fr=10, start_time=2, meta_data={'key': 'value'})
+        npt.assert_array_equal(loaded, mov)
+        assert loaded.fr == 10, extension
+        assert loaded.start_time == 2, extension
+        assert loaded.meta_data == [{'key': 'value'}], extension
+        assert loaded.file_name == [os.path.basename(fname)], extension
+
+
 def test_to2D_to3D():
     def reference_to2D(mov, order: str):
         return mov.T.reshape((-1, mov.shape[0]), order=order)

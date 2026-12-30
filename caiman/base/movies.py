@@ -1267,7 +1267,11 @@ def load(file_name: Union[str, list[str]],
                         logger.warning(f'fgroup.shape has dimensionality greater than 3 {fgroup.shape} in load')
                     images = np.array(fgroup[subindices]).squeeze()
 
-                return movie(images.astype(outtype))
+                return movie(images.astype(outtype),
+                             fr=fr,
+                             start_time=start_time,
+                             file_name=os.path.split(file_name)[-1],
+                             meta_data=meta_data)
             else:
                 logger.debug('KEYS:' + str(f.keys()))
                 raise Exception('Key not found in hdf5 file')
@@ -1286,13 +1290,18 @@ def load(file_name: Union[str, list[str]],
                 images = np.array(images).astype(outtype)
 
             logger.debug('mmap')
-            return movie(images, fr=fr)
+            return movie(images,
+                         fr=fr,
+                         start_time=start_time,
+                         file_name=os.path.split(file_name)[-1],
+                         meta_data=meta_data)
 
         elif extension == '.sbx':
             logger.debug('sbx')
             meta_data = caiman.utils.sbx_utils.sbx_meta_data(basename)
             input_arr = caiman.utils.sbx_utils.sbxread(basename, subindices)
             return movie(input_arr, fr=fr,
+                         start_time=start_time,
                          file_name=os.path.split(file_name)[-1],
                          meta_data=meta_data).astype(outtype)
 
