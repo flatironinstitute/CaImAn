@@ -553,6 +553,64 @@ def test_volpy_fit_in_parallel(voltron_like_movie, voltron_estimates):
         assert precision > 0.9, (cell, recall, precision)
 
 
+class RecordingView:
+    """Stands in for an ipyparallel view: runs each batch in this process and records its size."""
+    def __init__(self):
+        self.batch_sizes = []
+
+    def map_sync(self, func, args):
+        self.batch_sizes.append(len(args))
+        return list(map(func, args))
+
+
+def test_volpy_fit_without_arguments(voltron_like_movie, voltron_estimates):
+    """fit() called without arguments used to divide by n_processes=None; it now uses the constructor's value."""
+    cells = [0, 1]
+    vpy = VOLPY(n_processes=1, dview=None, params=voltron_opts(voltron_like_movie, index=cells))
+
+    vpy.fit()
+
+    npt.assert_array_equal(vpy.estimates['cell_n'], cells)
+    for cell in cells:
+        recall, precision = match_spikes(voltron_estimates['spikes'][cell], vpy.estimates['spikes'][cell])
+        assert recall > 0.9, (cell, recall, precision)
+        assert precision > 0.9, (cell, recall, precision)
+
+
+def test_volpy_fit_batches_by_constructor_n_processes(voltron_like_movie, voltron_estimates):
+    view = RecordingView()
+    vpy = VOLPY(n_processes=2, dview=None, params=voltron_opts(voltron_like_movie))
+
+    vpy.fit(dview=view)
+
+    assert view.batch_sizes == [2, 1]  # three cells
+    npt.assert_array_equal(vpy.estimates['cell_n'], voltron_estimates['cell_n'])
+
+
+def test_volpy_fit_n_processes_overrides_constructor(voltron_like_movie):
+    view = RecordingView()
+    vpy = VOLPY(n_processes=1, dview=None, params=voltron_opts(voltron_like_movie, index=[0, 1]))
+
+    vpy.fit(n_processes=2, dview=view)
+
+    assert view.batch_sizes == [2]
+    npt.assert_array_equal(vpy.estimates['cell_n'], [0, 1])
+
+
+@pytest.mark.parametrize('n_processes', [None, 0])
+def test_volpy_fit_rejects_invalid_n_processes(voltron_like_movie, n_processes):
+    vpy = VOLPY(n_processes=n_processes, dview=None, params=voltron_opts(voltron_like_movie))
+    with pytest.raises(ValueError, match='n_processes must be a positive integer'):
+        vpy.fit()
+
+
+def test_volpy_fit_rejects_unknown_method(voltron_like_movie):
+    """A misspelt method used to surface as an UnboundLocalError."""
+    vpy = VOLPY(n_processes=1, dview=None, params=voltron_opts(voltron_like_movie, method='spikepursit'))
+    with pytest.raises(ValueError, match="Unknown method 'spikepursit'"):
+        vpy.fit(n_processes=1)
+
+
 def test_atm_get_spiketimes():
     trace = np.zeros(50)
     trace[[10, 11, 12]] = [2, 5, 3]
