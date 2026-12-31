@@ -555,34 +555,80 @@ def streamed_svd_rows(Y2d, row_indices, nb, n_iter=3, block=None, seed=0):
     f = Vt (nb x T) as the temporal background basis.
 
     Y2d: (d, T) memmap/array; row_indices: 1-D int array of rows to use.
-    RAM: O(d_nb * (nb + oversample)) for Q (a few MB for nb<=4) + blocks.
+
+    Rows are read in sequential row-panel order: a panel of consecutive rows
+    is read contiguously and the requested rows selected in RAM.  The earlier
+    per-frame-block fancy gather ``Y2d[np.ix_(rows, frame_block)]`` touched
+    every requested row with stride T*4 bytes and forced one page read per
+    requested row per small frame slice (~4-5x slower on a disk-backed movie;
+    measured 465 s -> 136 s for a 258k-row, 34982-frame case).  Row-side
+    products keep the same ascending frame-block accumulation order as
+    before; the column-side products (Y^T @ Q and Bt = Q^T @ Y) now
+    accumulate over row panels instead of a single full-row gemm, which only
+    changes float32 reduction order at the ~1e-7 relative level (same order
+    as streamed_local_correlations_transposed).
+
+    RAM: O(panel * T) for one panel read (~128 MiB cap) + O(d_nb * k) for Q.
     """
     rng = np.random.default_rng(seed)
     T = Y2d.shape[1]
+    d_rows = Y2d.shape[0]
+    row_indices = np.asarray(row_indices)
     n_rows = len(row_indices)
-    block = block or stream_block(Y2d.shape[0])
+    block = block or stream_block(d_rows)
     p = min(4, max(0, n_rows - nb))
     k = nb + p
     Omega = rng.standard_normal((T, k)).astype(np.float32)
 
-    def _blocks():
-        for sl in chunk_slices(T, block, d_pixels=Y2d.shape[0]):
+    # membership/position maps over the physical rows of Y2d.  The usual
+    # caller (np.flatnonzero(not_px)) passes ascending rows; positions keep
+    # the caller's row order for any ordering.
+    row_mask = np.zeros(d_rows, dtype=bool)
+    row_mask[row_indices] = True
+    out_pos = np.full(d_rows, -1, dtype=np.int64)
+    out_pos[row_indices] = np.arange(n_rows, dtype=np.int64)
+    panel = max(1, (128 << 20) // max(1, T * 4))
+
+    def _row_panels():
+        """Yield (out_positions, data (n_sel, T) float32) per row panel."""
+        for r0 in range(0, d_rows, panel):
+            r1 = min(r0 + panel, d_rows)
+            sel = row_mask[r0:r1]
+            cnt = int(sel.sum())
+            if not cnt:
+                continue
+            if cnt == r1 - r0:
+                data = np.asarray(Y2d[r0:r1], dtype=np.float32)
+            elif cnt * 2 >= r1 - r0:
+                data = np.asarray(Y2d[r0:r1], dtype=np.float32)[sel]
+            else:
+                # sparse selection inside this panel: read the requested rows
+                # only (each row is one contiguous T*4-byte span)
+                data = np.asarray(Y2d[r0 + np.flatnonzero(sel)], dtype=np.float32)
+            yield out_pos[r0:r1][sel], data
+
+    def _frame_blocks():
+        for sl in chunk_slices(T, block, d_pixels=d_rows):
             yield sl.start, sl.stop
 
     def apply_Yt(vec_or_mat_cols):
-        """Y2d[rows, :] @ cols → (n_rows, k)"""
-        out = np.zeros((n_rows, vec_or_mat_cols.shape[1]), np.float32)
-        for s, e in _blocks():
-            blk = np.asarray(Y2d[np.ix_(row_indices, np.arange(s, e))], np.float32)
-            out += blk @ vec_or_mat_cols[s:e]
+        """Y2d[rows, :] @ cols -> (n_rows, k); frame blocks accumulate in
+        ascending order (per-row arithmetic unchanged)."""
+        cols = vec_or_mat_cols
+        out = np.zeros((n_rows, cols.shape[1]), np.float32)
+        for pos, data in _row_panels():
+            acc = np.zeros((len(pos), cols.shape[1]), np.float32)
+            for s, e in _frame_blocks():
+                acc += data[:, s:e] @ cols[s:e]
+            out[pos] = acc
         return out
 
     def apply_YtT(mat_rows):
-        """Y2d[rows, :].T @ mat_rows → (T, k)"""
+        """Y2d[rows, :].T @ mat_rows -> (T, k), accumulated over row panels."""
         out = np.zeros((T, mat_rows.shape[1]), np.float32)
-        for s, e in _blocks():
-            blk = np.asarray(Y2d[np.ix_(row_indices, np.arange(s, e))], np.float32)
-            out[s:e] = blk.T @ mat_rows
+        for pos, data in _row_panels():
+            for s, e in _frame_blocks():
+                out[s:e] += data[:, s:e].T @ mat_rows[pos]
         return out
 
     Q = apply_Yt(Omega)                       # (n_rows, k)
@@ -593,9 +639,9 @@ def streamed_svd_rows(Y2d, row_indices, nb, n_iter=3, block=None, seed=0):
         Q = apply_Yt(Z)                       # (n_rows, k)
         Q, _ = np.linalg.qr(Q)
     Bt = np.zeros((k, T), np.float32)
-    for s, e in _blocks():
-        blk = np.asarray(Y2d[np.ix_(row_indices, np.arange(s, e))], np.float32)
-        Bt[:, s:e] = Q.T @ blk
+    for pos, data in _row_panels():
+        for s, e in _frame_blocks():
+            Bt[:, s:e] += Q[pos].T @ data[:, s:e]
     Ub, s_vals, Vt = np.linalg.svd(Bt, full_matrices=False)
     U = Q @ Ub[:, :nb]
     Vt = Vt[:nb]
