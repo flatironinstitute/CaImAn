@@ -344,7 +344,14 @@ class CNMF(object):
         #     These decisions should also probably be set higher up the call stack in some kind of a performance
         #     API (if we go with execution contexts, definitely there)
         if self.params.get('preprocess', 'n_pixels_per_process') is None:
-            avail_memory_per_process = psutil.virtual_memory()[1] / 2.**30 / self.params.get('patch', 'n_processes')
+            import caiman.low_memory as _lm
+            if _lm.is_enabled():
+                _avail_bytes = _lm.available_memory()
+                if not _avail_bytes:
+                    _avail_bytes = psutil.virtual_memory()[1]
+            else:
+                _avail_bytes = psutil.virtual_memory()[1]
+            avail_memory_per_process = _avail_bytes / 2.**30 / self.params.get('patch', 'n_processes')
             mem_per_pix = 3.6977678498329843e-09
             npx_per_proc = int(avail_memory_per_process / 8. / mem_per_pix / T)
             npx_per_proc = int(np.minimum(npx_per_proc, np.prod(self.dims) // self.params.get('patch', 'n_processes')))
