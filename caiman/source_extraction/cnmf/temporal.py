@@ -13,6 +13,7 @@ from scipy.sparse import spdiags, diags, coo_matrix, csc_matrix
 import sys
 
 import caiman.mmapping
+import caiman.low_memory
 import caiman.source_extraction.cnmf.deconvolution
 import caiman.source_extraction.cnmf.utilities
 
@@ -197,7 +198,13 @@ def update_temporal_components(Y, A, b, Cin, fin, bl=None, c1=None, g=None, sn=N
     logger.info('Generating residuals')
     if 'memmap' in str(type(Y)):
         bl_siz1 = d // (np.maximum(num_blocks_per_run_temp - 1, 1))
-        bl_siz2 = int(psutil.virtual_memory().available/(num_blocks_per_run_temp + 1) - 4*A.nnz) // int(4*T)
+        if caiman.low_memory.is_enabled():
+            _avail = caiman.low_memory.available_memory()
+            if not _avail:
+                _avail = psutil.virtual_memory().available
+        else:
+            _avail = psutil.virtual_memory().available
+        bl_siz2 = int(_avail/(num_blocks_per_run_temp + 1) - 4*A.nnz) // int(4*T)
         # block_size_temp
         YA = caiman.mmapping.parallel_dot_product(Y, A.tocsr(), dview=dview, block_size=min(bl_siz1, bl_siz2),
                                   transpose=True, num_blocks_per_run=num_blocks_per_run_temp) * diags(1. / nA)

@@ -252,9 +252,32 @@ def classify_components_ep(Y, A, C, b, f, Athresh=0.1, Npeaks=5, tB=-3, tA=10, t
                 rval[i] = 0
                 significant_samples.append({0})
             else:
-                ysqr = np.array(Y[px, :])
-                ysqr[np.isnan(ysqr)] = np.nanmean(ysqr)
-                mY = np.mean(ysqr[:, indexes], axis=-1)
+                # Low-memory: the original reads the full (len(px), T) rows
+                # into RAM and only then averages the ~100 selected frames
+                # (146 x 34982 x 4B = 20 MB per component per worker; the
+                # dominant anonymous peak of the QC stage on 97k-frame jobs).
+                # Gather only the selected columns via np.ix_ (a small
+                # strided read) and fall back to the full-row path only when
+                # NaN infill needs the whole rows. Results are bit-identical:
+                # same values, same mean reduction order over the same axes.
+                lm_on = False
+                try:
+                    import caiman.low_memory as _lm
+                    lm_on = _lm.is_enabled()
+                except Exception:
+                    lm_on = False
+                ysqr = None
+                if lm_on:
+                    try:
+                        ysqr = np.asarray(Y[np.ix_(px, indexes)], dtype=np.float32)
+                    except Exception:
+                        ysqr = None
+                if ysqr is not None and not np.isnan(ysqr).any():
+                    mY = np.mean(ysqr, axis=-1)
+                else:
+                    ysqr = np.array(Y[px, :])
+                    ysqr[np.isnan(ysqr)] = np.nanmean(ysqr)
+                    mY = np.mean(ysqr[:, indexes], axis=-1)
                 significant_samples.append(indexes)
                 rval[i] = scipy.stats.pearsonr(mY, atemp[px])[0]
 

@@ -128,6 +128,54 @@ def chunk_slices(n, block=None, d_pixels=None):
         yield slice(s, min(s + block, n))
 
 
+def available_memory(prefer_cgroup=True):
+    """Available memory for block-size heuristics, cgroup-aware when possible.
+
+    CaImAn's own chunk sizing (spatial/temporal ``bl_siz2`` and the patch
+    ``npx_per_proc`` fallback) reads ``psutil.virtual_memory().available``,
+    which reports the *host* figure. Inside a memory-limited cgroup (the
+    production CNMF controller sets MemoryMax=470 GiB) that overstates what a
+    worker may allocate, so blocks are sized too large and the per-block
+    temporaries approach the cgroup limit. This returns the smaller of the
+    psutil figure and the cgroup allowance (limit - anon - 1 GiB working
+    reserve; reclaimable page cache is excluded). Falls back to psutil when no
+    cgroup v2 files are readable.
+    """
+    psutil_available = None
+    try:
+        import psutil
+        psutil_available = int(psutil.virtual_memory().available)
+    except Exception:
+        psutil_available = None
+    cgroup_available = None
+    if prefer_cgroup:
+        try:
+            lines = open("/proc/self/cgroup", encoding="utf-8").read().splitlines()
+            rel = ""
+            for line in lines:
+                if line.startswith("0::"):
+                    rel = line[3:].strip().lstrip("/")
+                    break
+            base = "/sys/fs/cgroup" + ("/" + rel if rel else "")
+            limit = None
+            raw = open(base + "/memory.max", encoding="utf-8").read().strip()
+            if raw and raw != "max":
+                limit = int(raw)
+            if limit is not None:
+                anon = 0
+                for entry in open(base + "/memory.stat", encoding="utf-8"):
+                    if entry.startswith("anon "):
+                        anon = int(entry.split()[1])
+                        break
+                cgroup_available = max(0, limit - anon - (1 << 30))
+        except Exception:
+            cgroup_available = None
+    candidates = [v for v in (psutil_available, cgroup_available) if v is not None]
+    if not candidates:
+        return 0
+    return min(candidates)
+
+
 # --------------------------------------------------------------------------
 # scratch file management
 # --------------------------------------------------------------------------

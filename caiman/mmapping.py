@@ -649,18 +649,49 @@ def dot_place_holder(par:list) -> tuple:
     b_ = pickle.loads(b_).astype(np.float32)
 
     logger.debug((idx_to_pass[-1]))
-    if 'sparse' in str(type(b_)):
-        if transpose:
-            #            outp = (b_.tocsr()[idx_to_pass].T.dot(
-            #                A_[idx_to_pass])).T.astype(np.float32)
-            outp = (b_.T.tocsc()[:, idx_to_pass].dot(A_[idx_to_pass])).T.astype(np.float32)
+    # parallel_dot_product builds idx_to_pass as list(range(start, stop)), i.e.
+    # a contiguous block. Indexing a (d, T) memmap with a Python list forces a
+    # full copy of the selected rows (e.g. 10k x 35k x 4B = 1.4 GiB). When the
+    # indices are contiguous, use a slice view instead: the product runs
+    # directly on the memmap without materialising the rows. Results are
+    # bit-identical (same rows, same order); the fallback keeps the old path
+    # for non-contiguous index lists.
+    try:
+        import caiman.low_memory as _lm
+        lm_on = _lm.is_enabled()
+    except Exception:
+        lm_on = False
+    idx_arr = np.asarray(idx_to_pass)
+    contiguous = lm_on and (
+        idx_arr.size > 0
+        and int(idx_arr[-1]) - int(idx_arr[0]) == idx_arr.size - 1
+        and np.array_equal(idx_arr, np.arange(idx_arr[0], idx_arr[-1] + 1))
+    )
+    if contiguous:
+        sel = slice(int(idx_arr[0]), int(idx_arr[-1]) + 1)
+        if 'sparse' in str(type(b_)):
+            if transpose:
+                outp = (b_.T.tocsc()[:, sel].dot(A_[sel])).T.astype(np.float32)
+            else:
+                outp = (b_.T.dot(A_[sel].T)).T.astype(np.float32)
         else:
-            outp = (b_.T.dot(A_[idx_to_pass].T)).T.astype(np.float32)
+            if transpose:
+                outp = A_[sel].T.dot(b_[sel]).astype(np.float32)
+            else:
+                outp = A_[sel].dot(b_).astype(np.float32)
     else:
-        if transpose:
-            outp = A_[idx_to_pass].T.dot(b_[idx_to_pass]).astype(np.float32)
+        if 'sparse' in str(type(b_)):
+            if transpose:
+                #            outp = (b_.tocsr()[idx_to_pass].T.dot(
+                #                A_[idx_to_pass])).T.astype(np.float32)
+                outp = (b_.T.tocsc()[:, idx_to_pass].dot(A_[idx_to_pass])).T.astype(np.float32)
+            else:
+                outp = (b_.T.dot(A_[idx_to_pass].T)).T.astype(np.float32)
         else:
-            outp = A_[idx_to_pass].dot(b_).astype(np.float32)
+            if transpose:
+                outp = A_[idx_to_pass].T.dot(b_[idx_to_pass]).astype(np.float32)
+            else:
+                outp = A_[idx_to_pass].dot(b_).astype(np.float32)
 
     del b_, A_
     return idx_to_pass, outp
