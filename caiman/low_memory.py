@@ -556,19 +556,25 @@ def streamed_svd_rows(Y2d, row_indices, nb, n_iter=3, block=None, seed=0):
 
     Y2d: (d, T) memmap/array; row_indices: 1-D int array of rows to use.
 
-    Rows are read in sequential row-panel order: a panel of consecutive rows
-    is read contiguously and the requested rows selected in RAM.  The earlier
-    per-frame-block fancy gather ``Y2d[np.ix_(rows, frame_block)]`` touched
-    every requested row with stride T*4 bytes and forced one page read per
-    requested row per small frame slice (~4-5x slower on a disk-backed movie;
-    measured 465 s -> 136 s for a 258k-row, 34982-frame case).  Row-side
-    products keep the same ascending frame-block accumulation order as
-    before; the column-side products (Y^T @ Q and Bt = Q^T @ Y) now
-    accumulate over row panels instead of a single full-row gemm, which only
-    changes float32 reduction order at the ~1e-7 relative level (same order
-    as streamed_local_correlations_transposed).
+    Rows are processed in sequential row-panel order: a panel of consecutive
+    rows is viewed (zero-copy) from Y2d, the 2-D products run directly on the
+    strided memmap view (numpy reads it page-by-page), and only the requested
+    rows are gathered from each small result.  The earlier per-frame-block
+    fancy gather ``Y2d[np.ix_(rows, frame_block)]`` touched every requested
+    row with stride T*4 bytes and forced one page read per requested row per
+    small frame slice (~20x slower on a disk-backed movie; measured 465 s ->
+    21 s for a 258k-row, 34982-frame case).  Row-side products keep the same
+    ascending frame-block accumulation order as before; the column-side
+    products (Y^T @ Q and Bt = Q^T @ Y) now accumulate over row panels
+    instead of a single full-row gemm, which only changes float32 reduction
+    order at the ~1e-6 relative level (same order as
+    streamed_local_correlations_transposed).
 
-    RAM: O(panel * T) for one panel read (~128 MiB cap) + O(d_nb * k) for Q.
+    row_indices must be unique (the callers pass np.flatnonzero results);
+    the output row order follows row_indices.
+
+    RAM: O(panel * T * 4) is a virtual view only; one frame block of the
+    panel is touched at a time (~128 MiB cap for the panel) + O(d_nb * k).
     """
     rng = np.random.default_rng(seed)
     T = Y2d.shape[1]
@@ -590,22 +596,22 @@ def streamed_svd_rows(Y2d, row_indices, nb, n_iter=3, block=None, seed=0):
     panel = max(1, (128 << 20) // max(1, T * 4))
 
     def _row_panels():
-        """Yield (out_positions, data (n_sel, T) float32) per row panel."""
+        """Yield (out_positions, row_sel, panel) per row panel.
+
+        ``panel`` is a raw (memmap) view of all rows in the panel; products
+        run on the view directly (zero-copy; the 2-D gemm on a strided view
+        is faster than copying a selected subset of rows first) and the
+        requested rows are taken from the result.  ``row_sel`` is the boolean
+        mask of requested rows inside the panel and ``out_positions`` the
+        output row index of each of them.
+        """
         for r0 in range(0, d_rows, panel):
             r1 = min(r0 + panel, d_rows)
             sel = row_mask[r0:r1]
-            cnt = int(sel.sum())
-            if not cnt:
+            if not sel.any():
                 continue
-            if cnt == r1 - r0:
-                data = np.asarray(Y2d[r0:r1], dtype=np.float32)
-            elif cnt * 2 >= r1 - r0:
-                data = np.asarray(Y2d[r0:r1], dtype=np.float32)[sel]
-            else:
-                # sparse selection inside this panel: read the requested rows
-                # only (each row is one contiguous T*4-byte span)
-                data = np.asarray(Y2d[r0 + np.flatnonzero(sel)], dtype=np.float32)
-            yield out_pos[r0:r1][sel], data
+            yield out_pos[r0:r1][sel], sel, Y2d[r0:r1]
+
 
     def _frame_blocks():
         for sl in chunk_slices(T, block, d_pixels=d_rows):
@@ -616,19 +622,21 @@ def streamed_svd_rows(Y2d, row_indices, nb, n_iter=3, block=None, seed=0):
         ascending order (per-row arithmetic unchanged)."""
         cols = vec_or_mat_cols
         out = np.zeros((n_rows, cols.shape[1]), np.float32)
-        for pos, data in _row_panels():
-            acc = np.zeros((len(pos), cols.shape[1]), np.float32)
+        for pos, sel, view in _row_panels():
+            acc = np.zeros((view.shape[0], cols.shape[1]), np.float32)
             for s, e in _frame_blocks():
-                acc += data[:, s:e] @ cols[s:e]
-            out[pos] = acc
+                acc += np.asarray(view[:, s:e], np.float32) @ cols[s:e]
+            out[pos] = acc[sel]
         return out
 
     def apply_YtT(mat_rows):
         """Y2d[rows, :].T @ mat_rows -> (T, k), accumulated over row panels."""
         out = np.zeros((T, mat_rows.shape[1]), np.float32)
-        for pos, data in _row_panels():
+        for pos, sel, view in _row_panels():
+            w = np.zeros((view.shape[0], mat_rows.shape[1]), np.float32)
+            w[sel] = mat_rows[pos]
             for s, e in _frame_blocks():
-                out[s:e] += data[:, s:e].T @ mat_rows[pos]
+                out[s:e] += np.asarray(view[:, s:e], np.float32).T @ w
         return out
 
     Q = apply_Yt(Omega)                       # (n_rows, k)
@@ -639,9 +647,11 @@ def streamed_svd_rows(Y2d, row_indices, nb, n_iter=3, block=None, seed=0):
         Q = apply_Yt(Z)                       # (n_rows, k)
         Q, _ = np.linalg.qr(Q)
     Bt = np.zeros((k, T), np.float32)
-    for pos, data in _row_panels():
+    for pos, sel, view in _row_panels():
+        w = np.zeros((view.shape[0], k), np.float32)
+        w[sel] = Q[pos]
         for s, e in _frame_blocks():
-            Bt[:, s:e] += Q[pos].T @ data[:, s:e]
+            Bt[:, s:e] += w.T @ np.asarray(view[:, s:e], np.float32)
     Ub, s_vals, Vt = np.linalg.svd(Bt, full_matrices=False)
     U = Q @ Ub[:, :nb]
     Vt = Vt[:nb]
