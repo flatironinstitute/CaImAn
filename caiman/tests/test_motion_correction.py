@@ -1,7 +1,9 @@
 #!/usr/bin/env python
 
+import cv2
 import numpy.testing as npt
 import numpy as np
+from scipy.fft import fft2
 from scipy.ndimage import gaussian_filter
 from skimage.data import lfw_subset
 import caiman as cm
@@ -54,6 +56,31 @@ def test_dft2_matches_numpy():
         assert freq.dtype == np.complex128
         assert freq.shape == img.shape
         npt.assert_allclose(freq, np.fft.fft2(img.astype(np.float64)) / img.size, atol=1e-6)
+
+
+def test_register_translation_fourier_precision():
+    # A low-contrast peak can move if the inverse DFT promotes complex64 to complex128.
+    template = np.ones((32, 32), dtype=np.float32)
+    template[0, 0] = 1.01
+    source = fft2(np.roll(template, (2, 4), axis=(0, 1)))
+    target = fft2(template)
+
+    # Use the original two-channel OpenCV calculation as the reference.
+    product = source * target.conj()
+    channels = np.dstack((product.real, product.imag))
+    corr = cv2.dft(channels, flags=cv2.DFT_INVERSE | cv2.DFT_SCALE)
+    corr = corr[:, :, 0] + 1j * corr[:, :, 1]
+    peak = np.unravel_index(np.abs(corr).argmax(), corr.shape)
+    shifts, _, phase = register_translation(source, target, space="fourier")
+    npt.assert_array_equal(shifts, peak)
+    assert phase.dtype == np.float32
+
+
+def test_register_translation_negative_real_peak():
+    # Patch phases are interpolated, so -pi and +pi cannot be used interchangeably.
+    patch = np.ones((16, 16), dtype=np.float64)
+    _, _, phase = register_translation(patch, -patch, upsample_factor=1)
+    assert phase == np.pi
 
 
 def test_register_translation_precomputed_target():

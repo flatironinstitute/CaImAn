@@ -1608,10 +1608,15 @@ def register_translation(src_image, target_image, upsample_factor=1,
     # Whole-pixel shift - Compute cross-correlation by an IFFT
     shape = src_freq.shape
     image_product = src_freq * target_freq.conj()
-    # view the complex array as (real, imag) channels for cv2, and the result back as complex, without copying
-    image_product_cv = np.ascontiguousarray(image_product, dtype=np.complex128).view(np.float64).reshape(shape + (2,))
+    # Preserve the precision of pre-transformed inputs when locating the peak.
+    if image_product.dtype in (np.float32, np.complex64):
+        complex_dtype, real_dtype = np.complex64, np.float32
+    else:
+        complex_dtype, real_dtype = np.complex128, np.float64
+    # View complex values as (real, imag) channels for OpenCV and back again.
+    image_product_cv = np.ascontiguousarray(image_product, dtype=complex_dtype).view(real_dtype).reshape(shape + (2,))
     cross_correlation = cv2.dft(image_product_cv, flags=cv2.DFT_INVERSE + cv2.DFT_SCALE)
-    cross_correlation = cross_correlation.view(np.complex128)[:, :, 0]
+    cross_correlation = cross_correlation.view(complex_dtype)[:, :, 0]
 
     # Locate maximum
     new_cross_corr = np.abs(cross_correlation)
@@ -1641,7 +1646,9 @@ def register_translation(src_image, target_image, upsample_factor=1,
     shifts[shifts > midpoints] -= np.array(shape)[shifts > midpoints]
 
     if upsample_factor == 1:
-        CCmax = cross_correlation.max()
+        # Clear negative imaginary zero as real + 1j * imag did, so negative
+        # real peaks yield +pi consistently when interpolating patch phases.
+        CCmax = cross_correlation.max() + complex_dtype(0)
     # If upsampling > 1, then refine estimate with matrix multiply DFT
     else:
         # Initial shift estimate in upsampled grid
